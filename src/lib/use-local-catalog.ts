@@ -8,8 +8,9 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { Movie, Category } from "@/lib/data"
 import { searchMulti, fetchDetail, fetchTvSeasonEpisodes, fetchTvEpisodeGroupSeasons, mapGenres, type TMDbMovie, type TMDbMovieDetail, type TMDbEpisode } from "@/lib/tmdb"
-import { toMovie, type TMDbState } from "@/lib/use-tmdb"
+import { toMovie, type LibraryUnavailable, type TMDbState } from "@/lib/use-tmdb"
 import { useI18n } from "@/i18n/I18nProvider"
+import { startProgressSync } from "@/lib/progress-sync"
 import type { Lang } from "@/i18n/translations"
 
 const VIDEO_API_PREFIX = "/api/local-video/"
@@ -24,7 +25,12 @@ interface LocalLibraryResponse {
   animeMovies: LocalMovieEntry[]
   animeSeries: LocalShowEntry[]
   error?: string
+  /** Set by the server when the library's folder (its disk) isn't there. */
+  code?: "library-unavailable"
 }
+
+// While the library can't be reached the app checks again on its own this often.
+const UNAVAILABLE_RETRY_MS = 10_000
 
 function localVideoUrl(relPath: string): string {
   return `${VIDEO_API_PREFIX}${encodeURIComponent(relPath)}`
@@ -314,6 +320,42 @@ function pickHero(movies: Movie[]): Movie | null {
   return pool[Math.floor(Math.random() * pool.length)]
 }
 
+// The built catalog (library + its TMDB matches, ~80 TMDB requests) is kept, so
+// the next start shows it at once instead of matching everything again. It's
+// rebuilt in the background when the library changes or the copy is a day old.
+const CATALOG_CACHE_KEY = "flick-local-catalog-v1"
+const CATALOG_CACHE_MAX_AGE = 24 * 60 * 60 * 1000
+
+interface BuiltCatalog {
+  movies: Movie[]
+  series: Movie[]
+  anime: Movie[]
+}
+
+interface CatalogCache extends BuiltCatalog {
+  lang: Lang
+  /** The /api/local-library response it was built from. */
+  library: string
+  savedAt: number
+}
+
+function readCatalogCache(lang: Lang): CatalogCache | null {
+  try {
+    const cache = JSON.parse(localStorage.getItem(CATALOG_CACHE_KEY) ?? "null") as CatalogCache | null
+    return cache && cache.lang === lang && Array.isArray(cache.movies) ? cache : null
+  } catch {
+    return null
+  }
+}
+
+function saveCatalogCache(cache: CatalogCache) {
+  try {
+    localStorage.setItem(CATALOG_CACHE_KEY, JSON.stringify(cache))
+  } catch {
+    // Quota or storage disabled: the next start just builds it again.
+  }
+}
+
 // The local library has no "trending" concept. This must be ONE stable object, not
 // a `new Set()` in the return value: consumers list it as a useMemo/useEffect
 // dependency (HomePage's hero scoring), and a fresh Set on every render made that
@@ -330,19 +372,73 @@ export function useLocalCatalog(): TMDbState {
   const [anime, setAnime] = useState<Movie[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const fetched = useRef<Lang | null>(null)
+  // Why the library can't be reached right now: its disk isn't connected to the
+  // PC, or the PC's server doesn't answer. The app shows a screen for it — even
+  // over a cached catalog, whose titles couldn't be played anyway.
+  const [unavailable, setUnavailable] = useState<LibraryUnavailable | null>(null)
+  const [checking, setChecking] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  const fetched = useRef<string | null>(null)
+
+  // The watch history also lives on the PC (progress-sync.ts).
+  useEffect(() => startProgressSync(), [])
 
   useEffect(() => {
-    if (fetched.current === lang) return
-    fetched.current = lang
+    const key = `${lang}#${attempt}`
+    if (fetched.current === key) return
+    const sameLang = fetched.current?.startsWith(`${lang}#`) ?? false
+    fetched.current = key
     let cancelled = false
-    setLoading(true)
     setError(null)
 
+    const show = ({ movies: moviesBuilt, series: seriesBuilt, anime: animeAll }: BuiltCatalog, keepHero: boolean) => {
+      const all = [...moviesBuilt, ...seriesBuilt, ...animeAll]
+      setHero((current) => {
+        if (keepHero && current) return all.find((movie) => movie.id === current.id) ?? current
+        return pickHero(moviesBuilt.length > 0 ? moviesBuilt : all)
+      })
+      setCategories([
+        { title: translate("common.movies"), items: moviesBuilt.slice(0, 20) },
+        { title: translate("common.series"), items: seriesBuilt.slice(0, 20) },
+        { title: translate("common.anime"), items: animeAll.slice(0, 20) },
+      ])
+      setMovies(moviesBuilt)
+      setSeries(seriesBuilt)
+      setAnime(animeAll)
+      setAllMovies(all)
+      setLoading(false)
+    }
+
+    // Last start's catalog, straight away; the check below runs behind it.
+    // (A new check in the same language keeps the hero it had.)
+    const cached = readCatalogCache(lang)
+    if (cached) show(cached, sameLang)
+    else if (!sameLang) setLoading(true)
+    if (attempt > 0) setChecking(true)
+
     ;(async () => {
-      const res = await fetch("/api/local-library")
-      const library: LocalLibraryResponse = await res.json()
+      let res: Response
+      try {
+        res = await fetch("/api/local-library")
+      } catch {
+        // No answer at all: the PC is off, asleep or its server isn't running.
+        if (cancelled) return
+        setUnavailable({ reason: "server" })
+        setChecking(false)
+        setLoading(false)
+        return
+      }
+      const libraryText = await res.text()
+      const library: LocalLibraryResponse = JSON.parse(libraryText)
       if (cancelled) return
+      setChecking(false)
+      if (library.code === "library-unavailable") {
+        setUnavailable({ reason: "disk" })
+        setLoading(false)
+        return
+      }
+      setUnavailable(null)
+      if (cached && cached.library === libraryText && Date.now() - cached.savedAt < CATALOG_CACHE_MAX_AGE) return
       if (library.error && library.movies.length === 0 && library.series.length === 0) {
         setError(library.error)
         setLoading(false)
@@ -357,23 +453,12 @@ export function useLocalCatalog(): TMDbState {
       ])
       if (cancelled) return
 
-      const animeAll = [...animeMoviesBuilt, ...animeSeriesBuilt]
-      const all = [...moviesBuilt, ...seriesBuilt, ...animeAll]
-      const heroMovie = pickHero(moviesBuilt.length > 0 ? moviesBuilt : all)
-
-      setHero(heroMovie)
-      setCategories([
-        { title: translate("common.movies"), items: moviesBuilt.slice(0, 20) },
-        { title: translate("common.series"), items: seriesBuilt.slice(0, 20) },
-        { title: translate("common.anime"), items: animeAll.slice(0, 20) },
-      ])
-      setMovies(moviesBuilt)
-      setSeries(seriesBuilt)
-      setAnime(animeAll)
-      setAllMovies(all)
-      setLoading(false)
+      const built = { movies: moviesBuilt, series: seriesBuilt, anime: [...animeMoviesBuilt, ...animeSeriesBuilt] }
+      // A refresh behind the cached catalog keeps the title on screen as the hero.
+      show(built, Boolean(cached))
+      saveCatalogCache({ ...built, lang, library: libraryText, savedAt: Date.now() })
     })().catch((err) => {
-      if (cancelled) return
+      if (cancelled || cached) return
       setError(err instanceof Error ? err.message : translate("tmdb.loadError"))
       setLoading(false)
     })
@@ -381,7 +466,19 @@ export function useLocalCatalog(): TMDbState {
     return () => {
       cancelled = true
     }
-  }, [lang, translate])
+  }, [lang, translate, attempt])
+
+  // Unavailable: look again every few seconds, so the app comes back by itself
+  // as soon as the disk is plugged in (or the PC wakes up).
+  useEffect(() => {
+    if (!unavailable || checking) return
+    const timer = window.setTimeout(() => setAttempt((n) => n + 1), UNAVAILABLE_RETRY_MS)
+    return () => window.clearTimeout(timer)
+  }, [unavailable, checking, attempt])
+
+  const retry = useCallback(() => {
+    if (!checking) setAttempt((n) => n + 1)
+  }, [checking])
 
   const search = useCallback(
     async (query: string): Promise<Movie[]> => {
@@ -449,5 +546,8 @@ export function useLocalCatalog(): TMDbState {
     search,
     loadDetail,
     trendingTmdbIds: NO_TRENDING_IDS,
+    unavailable,
+    checking,
+    retry,
   }
 }

@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useRef } from "react"
+import { useState, useEffect, useRef, useSyncExternalStore } from "react"
 import { Button } from "@/components/ui/button"
 import {
   Sheet,
@@ -26,10 +26,16 @@ import {
 import { useI18n } from "@/i18n/I18nProvider"
 import ThemeToggle from "@/components/ThemeToggle"
 import { useScrollViewport } from "@/lib/scroll-container"
+import { isTV, isVicioApp } from "@/lib/tv"
+import { VicioWordmark } from "@/components/VicioLogo"
+
+const noSubscribe = () => () => {}
 
 interface HeaderProps {
   searchQuery: string
   onSearchChange: (query: string) => void
+  /** TV: opens the full search screen (TvSearch). */
+  onOpenSearch?: () => void
   onNavigate?: (page: string) => void
   currentPage?: string
   hasSeries?: boolean
@@ -39,6 +45,7 @@ interface HeaderProps {
 export default function Header({
   searchQuery,
   onSearchChange,
+  onOpenSearch,
   onNavigate,
   currentPage = "home",
   hasSeries = true,
@@ -51,6 +58,8 @@ export default function Header({
   const searchInputRef = useRef<HTMLInputElement>(null)
   const mobileSearchInputRef = useRef<HTMLInputElement>(null)
   const scrollViewport = useScrollViewport()
+  const tv = useSyncExternalStore(noSubscribe, isTV, () => false)
+  const vicio = useSyncExternalStore(noSubscribe, isVicioApp, () => false)
 
   useEffect(() => {
     if (!scrollViewport) return
@@ -90,11 +99,17 @@ export default function Header({
         {/* Logo */}
         <button
           onClick={() => onNavigate?.("home")}
+          // TV: just the logo, the remote passes it by.
+          {...(tv ? { "data-tv-skip": "", tabIndex: -1 } : {})}
           className="flex min-w-0 shrink-0 cursor-pointer items-center"
         >
-          <span className="text-xl font-bold tracking-tighter text-white sm:text-2xl">
-            flick
-          </span>
+          {vicio ? (
+            <VicioWordmark className="h-5 w-auto text-white sm:h-6" />
+          ) : (
+            <span className="text-xl font-bold tracking-tighter text-white sm:text-2xl">
+              flick
+            </span>
+          )}
         </button>
         <span className="mx-3 hidden h-5 w-px shrink-0 bg-white/20 sm:block" />
 
@@ -121,8 +136,21 @@ export default function Header({
         </nav>
 
         <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5 sm:gap-2">
+          {/* TV: search is its own screen, like the streaming apps. */}
+          {tv && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t("common.search")}
+              onClick={() => onOpenSearch?.()}
+              className="text-neutral-400 hover:text-white"
+            >
+              <Search className="size-5" />
+            </Button>
+          )}
+
           {/* Mobile animated search */}
-          <div className="relative flex min-w-0 items-center sm:hidden">
+          <div className={`relative min-w-0 items-center sm:hidden ${tv ? "hidden" : "flex"}`}>
             <div
               className={`flex cursor-pointer items-center overflow-hidden rounded-lg transition-all duration-300 ease-in-out ${
                 searchOpen
@@ -166,7 +194,7 @@ export default function Header({
           </div>
 
           {/* Desktop animated search */}
-          <div className="relative hidden sm:flex items-center">
+          <div className={`relative hidden items-center ${tv ? "" : "sm:flex"}`}>
             <div
               className={`flex items-center overflow-hidden transition-all duration-300 ease-in-out cursor-pointer rounded-lg ${
                 searchOpen
@@ -236,7 +264,7 @@ export default function Header({
               <SheetHeader className="shrink-0 gap-0 border-b border-sidebar-border/60 px-5 pt-6 pb-4">
                 <div className="flex items-center justify-between">
                   <SheetTitle className="text-xl font-bold tracking-tighter text-sidebar-foreground">
-                    flick
+                    {vicio ? <VicioWordmark className="h-5 w-auto" /> : "flick"}
                   </SheetTitle>
                   <SheetClose asChild>
                     <Button
@@ -313,7 +341,7 @@ export default function Header({
 
               <SheetFooter className="shrink-0 gap-0 border-t border-sidebar-border/60 px-5 py-4">
                 <p className="text-[11px] font-medium text-sidebar-foreground/35">
-                  flick &middot; {new Date().getFullYear()}
+                  {vicio ? "VICIO" : "flick"} &middot; {new Date().getFullYear()}
                 </p>
               </SheetFooter>
             </SheetContent>

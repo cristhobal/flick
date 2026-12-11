@@ -2,12 +2,14 @@
 // can browse and stream real files instead of TMDB trailers. Registered with `apply: "serve"`
 // so it never runs (and never ships) during `astro build` / production.
 import { createReadStream, existsSync, readdirSync, readFileSync, statSync } from "node:fs"
-import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
+import { appendFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { basename, dirname, extname, join, normalize, relative, resolve, sep } from "node:path"
 import { fileURLToPath } from "node:url"
 import { createHash } from "node:crypto"
 import { spawn } from "node:child_process"
-import { homedir } from "node:os"
+import { constants as osConstants, homedir, setPriority } from "node:os"
+import { attachCastHub } from "./cast-hub.mjs"
+import { cachedMatroskaAttachments, cachedMatroskaLayout, fontNameTableBytes, readFileRange } from "./matroska-layout.mjs"
 
 // Includes the MPEG-TS family (.m2ts/.mts/.ts — Blu-ray remuxes and camcorder
 // rips) and MPEG program streams. Browsers can't demux those natively, so they
@@ -40,9 +42,14 @@ const MIME_TYPES = {
 const LIBRARY_FOLDER_NAME = "Peliculas"
 const LIBRARY_API_PATH = "/api/local-library"
 const VIDEO_API_PREFIX = "/api/local-video/"
+// What the TV app's player can skip in a Matroska file (scripts/matroska-layout.mjs).
+const MKV_LAYOUT_API_PREFIX = "/api/local-mkv-layout/"
 const AUDIO_API_PREFIX = "/api/local-audio/"
 const REMUX_API_PREFIX = "/api/local-remux/"
 const PREFS_API_PATH = "/api/local-prefs"
+const PROGRESS_API_PATH = "/api/local-progress"
+const FEATURED_API_PATH = "/api/local-featured"
+const METRICS_API_PATH = "/api/local-playback-metrics"
 const VIDEO_INFO_API_PATH = "/api/local-video-info"
 const SUBTITLE_API_PREFIX = "/api/local-subtitle/"
 const SUBTITLE_RAW_API_PREFIX = "/api/local-subtitle-raw/"
@@ -64,6 +71,13 @@ const THUMB_CACHE_DIR = resolve(process.cwd(), ".media-cache", "thumbs")
 // Viewer choices (audio/subtitle per title) live outside .media-cache on purpose:
 // that folder is disposable cache, this is user data that must survive clearing it.
 const PREFS_FILE = resolve(process.cwd(), ".flick-data", "media-prefs.json")
+// One JSON line per playback session (start time, stalls, dropped frames, seeks…),
+// sent by the player when a session ends — the numbers behind any tuning.
+const METRICS_FILE = resolve(process.cwd(), ".flick-data", "playback-metrics.jsonl")
+// The titles the Flick UI features, already matched to TMDB (ids, artwork, synopsis):
+// the TV launcher (MyOS) shows them in its hero and opens them in Flick.
+const PROGRESS_FILE = resolve(process.cwd(), ".flick-data", "watch-history.json")
+const FEATURED_FILE = resolve(process.cwd(), ".flick-data", "featured.json")
 
 function thumbnailInterval(duration) {
   if (!duration || duration <= 0) return THUMBNAIL_MIN_INTERVAL_S
@@ -325,6 +339,12 @@ function resolveLibraryPath(baseDir, encodedRelPath) {
   return absolute
 }
 
+// Read size for the raw video file. Node's default (64 KB) means one disk request
+// per 64 KB; on a USB hard drive each costs a round trip. Measured on the library
+// drive: 15-16 MB/s sequential against 33-35 MB/s with 1 MB reads, and a random
+// 4 MB range in 388 ms against 148 ms.
+const VIDEO_READ_CHUNK = 1024 * 1024
+
 function streamVideo(req, res, filePath) {
   let stats
   try {
@@ -352,7 +372,7 @@ function streamVideo(req, res, filePath) {
     res.setHeader("Accept-Ranges", "bytes")
     res.setHeader("Content-Length", end - start + 1)
     res.setHeader("Content-Type", contentType)
-    createReadStream(filePath, { start, end }).pipe(res)
+    createReadStream(filePath, { start, end, highWaterMark: VIDEO_READ_CHUNK }).pipe(res)
     return
   }
 
@@ -360,7 +380,7 @@ function streamVideo(req, res, filePath) {
   res.setHeader("Accept-Ranges", "bytes")
   res.setHeader("Content-Length", stats.size)
   res.setHeader("Content-Type", contentType)
-  createReadStream(filePath).pipe(res)
+  createReadStream(filePath, { highWaterMark: VIDEO_READ_CHUNK }).pipe(res)
 }
 
 const TEXT_SUBTITLE_CODECS = new Set(["subrip", "ass", "ssa", "mov_text", "webvtt", "text"])
@@ -388,8 +408,20 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
 
 // Background work (subtitle extraction, thumbnail passes) must never starve the
 // stream the viewer is actually watching, so it runs at reduced CPU priority.
+// On Windows that is the idle priority class (CPU only: measured, it barely changes
+// how much a thumbnail pass slows the video's own reads on the same drive).
 function spawnLowPriority(command, args, options) {
-  if (process.platform === "win32") return trackChild(spawn(command, args, options))
+  if (process.platform === "win32") {
+    const child = trackChild(spawn(command, args, options))
+    if (child.pid) {
+      try {
+        setPriority(child.pid, osConstants.priority.PRIORITY_LOW)
+      } catch {
+        // Already gone, or not allowed: it just runs at normal priority.
+      }
+    }
+    return child
+  }
   return trackChild(spawn("nice", ["-n", "12", command, ...args], options))
 }
 
@@ -430,7 +462,7 @@ function probeRaw(filePath) {
     "-v", "error",
     "-show_entries",
     "stream=index,codec_type,codec_name,profile,level,channels,pix_fmt,field_order,color_transfer,width,height,avg_frame_rate:stream_tags=language,title,filename,mimetype:stream_disposition=default,forced,hearing_impaired,attached_pic",
-    "-show_entries", "format=duration,start_time",
+    "-show_entries", "format=duration,start_time,bit_rate",
     "-show_chapters",
     "-of", "json",
     filePath,
@@ -456,6 +488,11 @@ function pickVideoMode(video) {
   return copyable ? "copy" : "transcode"
 }
 
+function frameRate(value) {
+  const [num, den] = String(value || "").split("/").map(Number)
+  return num > 0 && den > 0 ? Math.round((num / den) * 1000) / 1000 : 0
+}
+
 // Facts the remux pipeline and the client need about one file's video stream.
 async function getStreamPlan(filePath) {
   const data = await probeRaw(filePath)
@@ -471,11 +508,13 @@ async function getStreamPlan(filePath) {
         colorTransfer: rawVideo.color_transfer || "",
         width: Number(rawVideo.width) || 0,
         height: Number(rawVideo.height) || 0,
+        fps: frameRate(rawVideo.avg_frame_rate),
       }
     : null
   return {
     startTime: Number(data.format?.start_time) || 0,
     duration: Number(data.format?.duration) || 0,
+    bitRate: Number(data.format?.bit_rate) || 0,
     audioCount: streams.filter((stream) => stream.codec_type === "audio").length,
     video,
     videoMode: pickVideoMode(video),
@@ -549,6 +588,9 @@ async function probeTracks(filePath) {
       if (isText || isPgs) {
         subtitleTracks.push({
           index: subtitleTypeIndex,
+          // Position among ALL the file's streams: Matroska numbers its tracks from
+          // 1 in that order, which is how the TV app's player identifies them.
+          streamIndex: Number(stream.index),
           codec: stream.codec_name,
           format: isPgs ? "pgs" : "ass",
           language: tags.language || "",
@@ -582,6 +624,10 @@ async function probeTracks(filePath) {
     startTime: plan.startTime,
     remux: needsRemux(filePath),
     thumbnailInterval: thumbnailInterval(plan.duration),
+    // What a player needs to decide whether it can play the file as it is (the
+    // Flick TV app checks it against the box's decoders).
+    video: plan.video,
+    bitRate: plan.bitRate,
   }
 }
 
@@ -599,6 +645,14 @@ function streamAudioOnly(res, filePath, audioIndex, startSeconds) {
     "-err_detect", "ignore_err",
     "-fflags", "+genpts+igndts",
     ...(startSeconds > 0 ? ["-ss", startSeconds.toFixed(3)] : []),
+    // The audio is interleaved with the video, so extracting it reads the whole
+    // file. Unthrottled, that ran at the disk's full speed (~110 MB/s, minutes of
+    // movie per second) and starved the <video> element reading the same file —
+    // on a USB hard drive, a range request for the picture then waited seconds.
+    // A short burst gets the sound ready at once; after that, 2x real time keeps
+    // ahead of playback while leaving the disk to the video.
+    "-readrate_initial_burst", "45",
+    "-readrate", "2",
     "-i", filePath,
     "-map", `0:a:${audioIndex}`,
     "-vn", "-sn",
@@ -1048,35 +1102,122 @@ async function prewarmSubtitles(filePath, subtitleTracks) {
 // Fonts embedded as MKV attachments — dumped instantly since ffmpeg reads attachment
 // data from the header, not by scanning the file (the tiny -t window just gives it a
 // valid output to finish against).
-async function serveFont(res, filePath, attachmentIndex, filename) {
+async function loadFont(filePath, attachmentIndex, filename) {
   await mkdir(FONT_CACHE_DIR, { recursive: true }).catch(() => {})
   const ext = (extname(filename) || ".ttf").toLowerCase()
   const cacheKey = createHash("sha1").update(`${filePath}::${attachmentIndex}`).digest("hex")
   const cachePath = join(FONT_CACHE_DIR, `${cacheKey}${ext}`)
   const cached = await readCached(cachePath)
-  const contentType = FONT_MIME_TYPES[ext] || "application/octet-stream"
-  if (cached) {
-    res.statusCode = 200
-    res.setHeader("Content-Type", contentType)
-    res.end(cached)
-    return
+  if (cached) return cached
+  // Straight from the file when its attachments can be located (one read of the font's
+  // bytes); ffmpeg otherwise.
+  const attachment = await embeddedAttachment(filePath, attachmentIndex)
+  if (attachment) {
+    const font = await readFileRange(filePath, attachment.start, attachment.size)
+    if (font.length === attachment.size) {
+      await writeFile(cachePath, font).catch(() => {})
+      return font
+    }
   }
+  const font = await runCapture("ffmpeg", [
+    "-y", "-dump_attachment:t:" + attachmentIndex, "pipe:1",
+    "-i", filePath,
+    "-t", "0.01",
+    "-f", "null",
+    "-",
+  ])
+  await writeFile(cachePath, font).catch(() => {})
+  return font
+}
+
+/** Attachment `index` of a Matroska file (scripts/matroska-layout.mjs), or null. */
+async function embeddedAttachment(filePath, index) {
+  if (!/\.(mkv|mka|webm)$/i.test(filePath)) return null
+  const attachments = await cachedMatroskaAttachments(filePath)
+  return attachments?.[index] ?? null
+}
+
+async function serveFont(res, filePath, attachmentIndex, filename) {
+  const ext = (extname(filename) || ".ttf").toLowerCase()
   try {
-    const font = await runCapture("ffmpeg", [
-      "-y", "-dump_attachment:t:" + attachmentIndex, "pipe:1",
-      "-i", filePath,
-      "-t", "0.01",
-      "-f", "null",
-      "-",
-    ])
-    await writeFile(cachePath, font).catch(() => {})
+    const font = await loadFont(filePath, attachmentIndex, filename)
     res.statusCode = 200
-    res.setHeader("Content-Type", contentType)
+    res.setHeader("Content-Type", FONT_MIME_TYPES[ext] || "application/octet-stream")
     res.end(font)
   } catch (err) {
     res.statusCode = 500
     res.end(String(err))
   }
+}
+
+// The family names inside a TrueType/OpenType font (its "name" table: family,
+// typographic family, full name), lowercased. For a collection (.ttc), its first font.
+function fontFamilyNames(buffer) {
+  const names = new Set()
+  try {
+    let base = 0
+    if (buffer.toString("latin1", 0, 4) === "ttcf") base = buffer.readUInt32BE(12)
+    const numTables = buffer.readUInt16BE(base + 4)
+    let nameOffset = -1
+    for (let i = 0; i < numTables; i++) {
+      const record = base + 12 + i * 16
+      if (buffer.toString("latin1", record, record + 4) === "name") {
+        nameOffset = buffer.readUInt32BE(record + 8)
+        break
+      }
+    }
+    if (nameOffset < 0) return []
+    const count = buffer.readUInt16BE(nameOffset + 2)
+    const strings = nameOffset + buffer.readUInt16BE(nameOffset + 4)
+    for (let i = 0; i < count; i++) {
+      const record = nameOffset + 6 + i * 12
+      const platform = buffer.readUInt16BE(record)
+      const nameId = buffer.readUInt16BE(record + 6)
+      if (nameId !== 1 && nameId !== 4 && nameId !== 16) continue
+      const length = buffer.readUInt16BE(record + 8)
+      const start = strings + buffer.readUInt16BE(record + 10)
+      const raw = buffer.subarray(start, start + length)
+      let text = ""
+      if (platform === 0 || platform === 3) {
+        for (let j = 0; j + 1 < raw.length; j += 2) text += String.fromCharCode(raw.readUInt16BE(j))
+      } else {
+        text = raw.toString("latin1")
+      }
+      text = text.replace(/\0/g, "").trim().toLowerCase()
+      if (text) names.add(text)
+    }
+  } catch {
+    // Not a font we can read: no names, the client then never asks for it by name.
+  }
+  return [...names]
+}
+
+// Which embedded font is which family, so the player hands libass only the fonts a
+// subtitle track actually uses. Loading every attachment up front (25 fonts, 26 MB on
+// some anime releases) overflowed the WASM memory of a 32-bit TV box and no subtitle
+// showed at all. Fonts are dumped (and cached) one at a time on first use.
+const fontFamilyCache = new Map()
+function embeddedFontFamilies(filePath) {
+  let pending = fontFamilyCache.get(filePath)
+  if (!pending) {
+    pending = (async () => {
+      const info = await probeTracks(filePath)
+      const result = []
+      for (const font of info.fonts || []) {
+        // Only the font's name table is needed: a few KB, not the font (nor an ffmpeg
+        // run per font, ~16 s for 45 fonts — the first subtitle line waited for it).
+        const attachment = await embeddedAttachment(filePath, font.index).catch(() => null)
+        const data = attachment
+          ? await fontNameTableBytes(filePath, attachment.start, attachment.size).catch(() => null)
+          : await loadFont(filePath, font.index, font.filename).catch(() => null)
+        result.push({ index: font.index, families: data ? fontFamilyNames(data) : [] })
+      }
+      return result
+    })()
+    fontFamilyCache.set(filePath, pending)
+    pending.catch(() => fontFamilyCache.delete(filePath))
+  }
+  return pending
 }
 
 // Resolve a font family the subtitle script asks for but that isn't embedded in
@@ -1423,6 +1564,116 @@ function readJsonBody(req, limitBytes = 64 * 1024) {
   })
 }
 
+async function handleFeaturedRequest(req, res) {
+  if (req.method === "GET") {
+    const items = await readFile(FEATURED_FILE, "utf8").then(JSON.parse).catch(() => [])
+    res.setHeader("Cache-Control", "no-store")
+    sendJson(res, 200, { items: Array.isArray(items) ? items : [] })
+    return
+  }
+  if (req.method === "PUT" || req.method === "POST") {
+    try {
+      const body = await readJsonBody(req, 256 * 1024)
+      const text = (value, max) => (typeof value === "string" ? value.slice(0, max) : "")
+      const items = (Array.isArray(body?.items) ? body.items : [])
+        .slice(0, 24)
+        .filter((item) => item && Number.isInteger(item.tmdbId) && ["movie", "series", "anime"].includes(item.type))
+        .map((item) => ({
+          tmdbId: item.tmdbId,
+          type: item.type,
+          path: text(item.path, 200),
+          title: text(item.title, 200),
+          description: text(item.description, 1200),
+          backdrop: text(item.backdrop, 300),
+          genre: text(item.genre, 80),
+          year: Number.isInteger(item.year) ? item.year : null,
+          rating: typeof item.rating === "number" ? item.rating : null,
+          length: text(item.length, 40),
+        }))
+        .filter((item) => item.path.startsWith("/") && item.backdrop.startsWith("https://image.tmdb.org/"))
+      await mkdir(dirname(FEATURED_FILE), { recursive: true })
+      await writeFile(`${FEATURED_FILE}.tmp`, JSON.stringify(items))
+      await rename(`${FEATURED_FILE}.tmp`, FEATURED_FILE)
+      sendJson(res, 200, { ok: true, saved: items.length })
+    } catch (err) {
+      sendJson(res, 400, { ok: false, error: String(err) })
+    }
+    return
+  }
+  res.statusCode = 405
+  res.end()
+}
+
+// ---- Watch history (resume points, finished episodes) ----
+// The TV app's copy lives in its WebView's localStorage, which belongs to one origin;
+// this one survives a new address, cleared app data or another device (see
+// src/lib/progress-sync.ts). Merged like the client merges it: per title the newest
+// write wins, and a tombstone (`cleared`) drops any resume point not newer than it.
+async function readProgressStore() {
+  try {
+    const parsed = JSON.parse(await readFile(PROGRESS_FILE, "utf8"))
+    return {
+      progress: parsed?.progress && typeof parsed.progress === "object" ? parsed.progress : {},
+      watched: parsed?.watched && typeof parsed.watched === "object" ? parsed.watched : {},
+      cleared: parsed?.cleared && typeof parsed.cleared === "object" ? parsed.cleared : {},
+    }
+  } catch {
+    return { progress: {}, watched: {}, cleared: {} }
+  }
+}
+
+function mergeProgress(store, incoming) {
+  const okId = (id) => typeof id === "string" && id.length > 0 && id.length <= 512
+  for (const [id, time] of Object.entries(incoming?.cleared || {})) {
+    if (okId(id) && typeof time === "number" && time > (store.cleared[id] || 0)) store.cleared[id] = time
+  }
+  for (const [id, entry] of Object.entries(incoming?.watched || {})) {
+    if (okId(id) && entry && typeof entry.completedAt === "number" && entry.completedAt > (store.watched[id]?.completedAt || 0)) {
+      store.watched[id] = entry
+    }
+  }
+  for (const [id, entry] of Object.entries(incoming?.progress || {})) {
+    if (!okId(id) || !entry || typeof entry.updatedAt !== "number" || !(entry.duration > 0)) continue
+    if (entry.updatedAt > (store.progress[id]?.updatedAt || 0)) store.progress[id] = entry
+  }
+  for (const [id, entry] of Object.entries(store.progress)) {
+    if ((store.cleared[id] || 0) >= entry.updatedAt) delete store.progress[id]
+  }
+  const oldest = Date.now() - 120 * 24 * 60 * 60 * 1000
+  for (const [id, time] of Object.entries(store.cleared)) if (time < oldest) delete store.cleared[id]
+  return store
+}
+
+let progressWriteChain = Promise.resolve()
+async function handleProgressRequest(req, res) {
+  if (req.method === "GET") {
+    res.setHeader("Cache-Control", "no-store")
+    await progressWriteChain
+    sendJson(res, 200, await readProgressStore())
+    return
+  }
+  if (req.method === "PUT" || req.method === "POST") {
+    try {
+      const body = await readJsonBody(req, 2 * 1024 * 1024)
+      progressWriteChain = progressWriteChain
+        .then(async () => {
+          const store = mergeProgress(await readProgressStore(), body)
+          await mkdir(dirname(PROGRESS_FILE), { recursive: true })
+          await writeFile(`${PROGRESS_FILE}.tmp`, JSON.stringify(store))
+          await rename(`${PROGRESS_FILE}.tmp`, PROGRESS_FILE)
+        })
+        .catch(() => {})
+      await progressWriteChain
+      sendJson(res, 200, { ok: true })
+    } catch (err) {
+      sendJson(res, 400, { ok: false, error: String(err) })
+    }
+    return
+  }
+  res.statusCode = 405
+  res.end()
+}
+
 async function handlePrefsRequest(req, res) {
   if (req.method === "GET") {
     sendJson(res, 200, { prefs: await readPrefsStore() })
@@ -1580,7 +1831,7 @@ function findDefaultLibraryDir() {
 
 export function localMediaDevPlugin() {
   const resolvedDir = findConfiguredLibraryDir() || findDefaultLibraryDir()
-  const baseDir = resolvedDir ? normalize(resolvedDir) : null
+  let baseDir = resolvedDir ? normalize(resolvedDir) : null
   const platformVar = PLATFORM_DIR_VARS[/** @type {keyof typeof PLATFORM_DIR_VARS} */ (process.platform)]
   // Point at the per-platform variable so a checkout shared between Windows and Linux
   // can carry both paths instead of one machine overwriting the other's .env.
@@ -1592,13 +1843,22 @@ export function localMediaDevPlugin() {
     name: "flick-local-media-dev",
     apply: /** @type {"serve"} */ ("serve"), // dev server only — never included in `astro build`
     configureServer(server) {
+      // VICIO Cast (phone ↔ TV sessions) on the dev server too; tv-server.mjs hooks it itself.
+      attachCastHub(server.httpServer)
       server.middlewares.use(async (req, res, next) => {
         if (!req.url || !req.url.startsWith(LIBRARY_API_PATH)) return next()
+        // The library's disk can be plugged in after the server started (or come
+        // back under another letter): look again before answering that it's missing.
+        if (!baseDir || !existsSync(baseDir)) {
+          const found = findConfiguredLibraryDir() || findDefaultLibraryDir()
+          if (found && existsSync(found)) baseDir = normalize(found)
+        }
         if (!baseDir || !existsSync(baseDir)) {
           const error = baseDir
             ? `Directory not found on ${process.platform}: ${baseDir}. ${howToConfigure}`
             : `No movie library found automatically. ${howToConfigure}`
-          sendJson(res, 200, { movies: [], series: [], animeMovies: [], animeSeries: [], error })
+          // `code` lets the app tell "the disk isn't there" from other failures.
+          sendJson(res, 200, { movies: [], series: [], animeMovies: [], animeSeries: [], error, code: "library-unavailable" })
           return
         }
         try {
@@ -1622,8 +1882,12 @@ export function localMediaDevPlugin() {
           const info = await probeTracks(filePath)
           sendJson(res, 200, info)
           // Fire-and-forget: warm the subtitle cache so picking a track later is
-          // instant instead of waiting on a full MKV demux.
-          prewarmSubtitles(filePath, info.subtitleTracks.filter((track) => track.format !== "pgs")).catch(() => {})
+          // instant instead of waiting on a full MKV demux. That is a read of the
+          // WHOLE file next to the one playing it; a player that gets the text
+          // subtitles from its own read of the file (the TV app) asks to skip it.
+          if (url.searchParams.get("prewarm") !== "0") {
+            prewarmSubtitles(filePath, info.subtitleTracks.filter((track) => track.format !== "pgs")).catch(() => {})
+          }
           startPgsExtraction(filePath, info.subtitleTracks.filter((track) => track.format === "pgs").map((track) => track.index))
         } catch (err) {
           sendJson(res, 500, { audioTracks: [], subtitleTracks: [], chapters: [], duration: 0, error: String(err) })
@@ -1682,6 +1946,19 @@ export function localMediaDevPlugin() {
         const url = new URL(req.url, "http://localhost")
         const encodedRelPath = url.pathname.slice(FONT_API_PREFIX.length)
         const filePath = resolveLibraryPath(baseDir, encodedRelPath)
+        if (filePath && url.searchParams.get("families") === "1") {
+          try {
+            const families = await embeddedFontFamilies(filePath)
+            res.statusCode = 200
+            res.setHeader("Content-Type", "application/json")
+            res.setHeader("Cache-Control", "no-store")
+            res.end(JSON.stringify(families))
+          } catch (err) {
+            res.statusCode = 500
+            res.end(String(err))
+          }
+          return
+        }
         const attachmentParam = url.searchParams.get("attachment")
         const filename = url.searchParams.get("filename") || ""
         if (!filePath || attachmentParam === null || Number.isNaN(Number(attachmentParam))) {
@@ -1750,8 +2027,31 @@ export function localMediaDevPlugin() {
       })
 
       server.middlewares.use(async (req, res, next) => {
+        if (!req.url || !req.url.startsWith(METRICS_API_PATH) || req.method !== "POST") return next()
+        try {
+          const body = await readJsonBody(req)
+          await mkdir(dirname(METRICS_FILE), { recursive: true })
+          await appendFile(METRICS_FILE, JSON.stringify({ at: new Date().toISOString(), ...body }) + "\n")
+          res.statusCode = 204
+          res.end()
+        } catch (err) {
+          sendJson(res, 400, { error: String(err) })
+        }
+      })
+
+      server.middlewares.use(async (req, res, next) => {
+        if (!req.url || !req.url.startsWith(PROGRESS_API_PATH)) return next()
+        await handleProgressRequest(req, res)
+      })
+
+      server.middlewares.use(async (req, res, next) => {
         if (!req.url || !req.url.startsWith(PREFS_API_PATH)) return next()
         await handlePrefsRequest(req, res)
+      })
+
+      server.middlewares.use(async (req, res, next) => {
+        if (!req.url || !req.url.startsWith(FEATURED_API_PATH)) return next()
+        await handleFeaturedRequest(req, res)
       })
 
       server.middlewares.use(async (req, res, next) => {
@@ -1768,6 +2068,36 @@ export function localMediaDevPlugin() {
         const audioParam = url.searchParams.get("audio")
         const audioIndex = audioParam === null || Number.isNaN(Number(audioParam)) ? 0 : Number(audioParam)
         await streamRemux(res, filePath, startSeconds, audioIndex)
+      })
+
+      server.middlewares.use(async (req, res, next) => {
+        if (!req.url || !req.url.startsWith(MKV_LAYOUT_API_PREFIX)) return next()
+        const url = new URL(req.url, "http://localhost")
+        const filePath = resolveLibraryPath(baseDir, url.pathname.slice(MKV_LAYOUT_API_PREFIX.length))
+        if (!filePath || !/\.(mkv|webm)$/i.test(filePath)) {
+          sendJson(res, 400, { error: "Invalid path" })
+          return
+        }
+        try {
+          const layout = await cachedMatroskaLayout(filePath)
+          sendJson(res, 200, {
+            layout: layout && {
+              size: layout.size,
+              videoTrack: layout.videoTrack,
+              skips: layout.skips,
+              cues: layout.cues,
+              cuesPrefix: layout.cuesPrefix && layout.cuesPrefix.toString("base64"),
+              remap: layout.remap && {
+                cuts: layout.remap.cuts,
+                patches: layout.remap.patches.map(([offset, bytes]) => [offset, bytes.toString("base64")]),
+                cues: layout.remap.cues,
+                cuesPrefix: layout.remap.cuesPrefix && layout.remap.cuesPrefix.toString("base64"),
+              },
+            },
+          })
+        } catch (err) {
+          sendJson(res, err?.code === "ENOENT" ? 404 : 500, { error: String(err) })
+        }
       })
 
       server.middlewares.use(async (req, res, next) => {

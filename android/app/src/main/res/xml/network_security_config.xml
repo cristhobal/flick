@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Flick dev server on the PC (`pnpm dev:host`) is plain HTTP on the
+     home network; everything else is HTTPS anyway. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

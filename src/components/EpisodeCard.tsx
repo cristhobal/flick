@@ -2,8 +2,9 @@
 
 import { useState, useRef, useEffect, useCallback, useLayoutEffect } from "react"
 import { createPortal } from "react-dom"
+import { isTV } from "@/lib/tv"
 import { Button } from "@/components/ui/button"
-import { Play, Star } from "lucide-react"
+import { Check, Play, Star } from "lucide-react"
 import type { Movie } from "@/lib/data"
 import { useI18n } from "@/i18n/I18nProvider"
 import { translateGenre } from "@/i18n/translations"
@@ -138,7 +139,7 @@ export default function EpisodeCard({
   }, [])
 
   const handleCardEnter = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (window.matchMedia("(hover: none)").matches) return
+    if (isTV() || window.matchMedia("(hover: none)").matches) return
     clearTimeout(hideTimerRef.current)
     window.dispatchEvent(
       new CustomEvent<string>(PREVIEW_OPEN_EVENT, { detail: previewIdRef.current })
@@ -184,7 +185,7 @@ export default function EpisodeCard({
   }
 
   const handleCardLeave = () => {
-    if (window.matchMedia("(hover: none)").matches) return
+    if (isTV() || window.matchMedia("(hover: none)").matches) return
     clearTimeout(showTimerRef.current)
     showTimerRef.current = undefined
     scheduleHide(280)
@@ -249,7 +250,7 @@ export default function EpisodeCard({
           onClick={handleCardClick}
         >
           <div className="flex gap-3 p-3 items-start">
-            <div className="h-24 w-16 shrink-0 overflow-hidden rounded-md bg-neutral-800 shadow-md">
+            <div className="relative h-24 w-16 shrink-0 overflow-hidden rounded-md bg-neutral-800 shadow-md">
               {imgSrc ? (
                 <img
                   src={imgSrc}
@@ -259,6 +260,11 @@ export default function EpisodeCard({
                 />
               ) : (
                 <div className={`h-full w-full bg-gradient-to-b ${getGenreGradient(movie.genre)}`} />
+              )}
+              {watchState.watched && (
+                <span data-episode-watched className="absolute top-1 left-1 inline-flex items-center gap-0.5 rounded bg-black/80 px-1 py-0.5 text-[9px] font-semibold text-white">
+                  <Check className="size-2.5" />{t("player.watched")}
+                </span>
               )}
             </div>
             <div className="min-w-0 flex-1">

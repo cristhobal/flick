@@ -39,7 +39,8 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!ready) return
     document.documentElement.removeAttribute("data-i18n-loading")
-    document.title = translate("site.title", lang)
+    // The TV app is Vicio (layouts/main.astro); the website stays Flick.
+    document.title = document.documentElement.hasAttribute("data-vicio") ? "Vicio" : translate("site.title", lang)
     const description = translate("site.description", lang)
     document.querySelector('meta[name="description"]')?.setAttribute("content", description)
     document.querySelector('meta[property="og:title"]')?.setAttribute("content", document.title)

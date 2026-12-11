@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- VICIO isotype (src/assets/vicio/logo-v-sola.svg): the native splash, which is
+     also the first frame of the opening (public/vicio-intro.js). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="320dp"
+    android:viewportWidth="320"
+    android:viewportHeight="320">
+    <path
+        android:fillColor="#FFFAFAFA"
+        android:pathData="M 34 58 H 110 L 160 146 L 215 58 H 287 L 159 262 L 66 117 L 150 160 L 47 79 Z" />
+</vector>

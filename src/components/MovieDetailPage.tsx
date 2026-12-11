@@ -1,6 +1,10 @@
 "use client"
 
-import { useState, useMemo, useEffect, useCallback, useLayoutEffect, useRef } from "react"
+import { useState, useMemo, useEffect, useCallback, useLayoutEffect, useRef, useSyncExternalStore } from "react"
+import TvDetail from "@/components/TvDetail"
+import { isTV } from "@/lib/tv"
+
+const noSubscribe = () => () => {}
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -111,6 +115,8 @@ export default function MovieDetailPage({
 }: MovieDetailPageProps) {
   const [imgLoaded, setImgLoaded] = useState(false)
   const { lang, t } = useI18n()
+  // Flick TV app: the same data, laid out for the TV (TvDetail).
+  const tv = useSyncExternalStore(noSubscribe, isTV, () => false)
   const [selectedSeason, setSelectedSeason] = useState(1)
   const [cast, setCast] = useState<TMDbCast[]>([])
   const [creativeCredits, setCreativeCredits] = useState<TMDbCreativeCredits | null>(null)
@@ -326,7 +332,7 @@ export default function MovieDetailPage({
   // credit) is informational only — never offer to "play" a YouTube trailer for it,
   // only an actual local file counts as playable. Production/TMDB mode keeps the
   // trailer fallback as-is.
-  const detailMovie = creativeCredits?.trailerUrl && !isLocalPlayback && !import.meta.env.DEV
+  const detailMovie = creativeCredits?.trailerUrl && !isLocalPlayback && !import.meta.env.DEV && !__FLICK_LOCAL__
     ? { ...movie, trailerUrl: creativeCredits.trailerUrl }
     : movie
   const canPlay = isPlayableMovie(detailMovie)
@@ -425,6 +431,32 @@ export default function MovieDetailPage({
 
     setCreativeCardWidth(widest || null)
   }, [creativeCards])
+
+  if (tv) {
+    return (
+      <TvDetail
+        movie={movie}
+        playMovie={detailMovie}
+        canPlay={canPlay}
+        originalTitle={showOriginalTitle ? originalTitle : null}
+        duration={visibleDuration !== "-" ? visibleDuration : null}
+        credits={creativeCards.map((card) => ({ title: card.title, items: card.items }))}
+        seasons={(movie.type === "series" || movie.type === "anime" || tmdbMediaType(movie) === "tv")
+          ? activeSeasonList.map((season) => ({ season: season.season, label: seasonOptionLabel(season) }))
+          : []}
+        selectedSeason={selectedSeason}
+        onSeasonChange={setSelectedSeason}
+        episodes={movie.type === "movie" && tmdbMediaType(movie) !== "tv" ? [] : visibleEpisodes}
+        episodesLoading={tmdbEpisodesLoading}
+        cast={cast}
+        related={related}
+        relatedTitle={movie.type === "movie" ? t("details.related") : movie.type === "anime" ? t("details.similarAnime") : t("details.similarSeries")}
+        onPlay={onPlay}
+        onMovieClick={onMovieClick}
+        onActorClick={onActorClick}
+      />
+    )
+  }
 
   return (
     <div className="min-h-screen bg-black">

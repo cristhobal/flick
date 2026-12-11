@@ -13,6 +13,67 @@
   ],
   "series": [
     {
+      "title": "Así aprenderás",
+      "aliases": ["참교육", "Get Schooled"],
+      "tmdbId": 276161,
+      "seasons": {
+        "1": {
+          "episodes": {
+            "1": { "opening": null, "ending": { "start": "49:35.5" } },
+            "2": { "opening": null, "ending": { "start": "54:09.6" } },
+            "3": { "opening": { "start": "00:00", "end": "00:10.2" }, "ending": { "start": "1:09:17.6" } },
+            "4": { "opening": { "start": "00:00", "end": "00:14.9" }, "ending": { "start": "1:05:29.6" } },
+            "5": { "opening": null, "ending": { "start": "1:03:10.6" } },
+            "6": { "opening": null, "ending": { "start": "1:05:53.6" } },
+            "7": { "opening": null, "ending": { "start": "1:01:05.6" } },
+            "8": { "opening": { "start": "05:40.9", "end": "05:54.2" }, "ending": { "start": "56:56.6" } },
+            "9": { "opening": { "start": "00:00", "end": "00:10.8" }, "ending": { "start": "1:03:49.6" } },
+            "10": { "opening": null, "ending": { "start": "58:16.6" } }
+          }
+        }
+      }
+    },
+    {
+      "title": "Moon Knight",
+      "tmdbId": 92749,
+      "seasons": {
+        "1": {
+          "episodes": {
+            "1": { "opening": null, "ending": { "start": "42:59.6" } },
+            "2": { "opening": null, "ending": { "start": "47:37.3" } },
+            "3": { "opening": null, "ending": { "start": "47:55.6" } },
+            "4": { "opening": null, "ending": { "start": "48:31.2" } },
+            "5": { "recap": { "start": "00:00", "end": "01:01" }, "opening": { "start": "01:02", "end": "01:38" }, "ending": { "start": "44:42.4" } },
+            "6": { "opening": null, "ending": { "start": "39:51.9" } }
+          }
+        }
+      }
+    },
+    {
+      "title": "La Nobleza de las Flores",
+      "aliases": ["Kaoru Hana wa Rin to Saku", "The Fragrant Flower Blooms with Dignity"],
+      "tmdbId": 271607,
+      "seasons": {
+        "1": {
+          "episodes": {
+            "1": { "opening": { "start": "00:44", "end": "02:14" }, "ending": { "start": "22:26" } },
+            "2": { "recap": { "start": "00:00", "end": "00:36.9" }, "opening": { "start": "00:38.4", "end": "02:07.4" }, "ending": { "start": "22:31.4" } },
+            "3": { "opening": { "start": "00:42.3", "end": "02:11.4" }, "ending": { "start": "22:31" } },
+            "4": { "opening": { "start": "00:46.4", "end": "02:15.4" }, "ending": { "start": "22:30.9" } },
+            "5": { "opening": { "start": "02:36.2", "end": "04:05.5" }, "ending": { "start": "22:31.3" } },
+            "6": { "opening": { "start": "01:37.3", "end": "03:07.3" }, "ending": { "start": "22:31" } },
+            "7": { "opening": { "start": "01:17.4", "end": "02:46.5" }, "ending": { "start": "22:31.3" } },
+            "8": { "opening": { "start": "00:58.3", "end": "02:27.4" }, "ending": { "start": "22:30.7" } },
+            "9": { "opening": { "start": "00:48.4", "end": "02:17.4" }, "ending": { "start": "20:40.9", "end": "22:09.9" }, "postCredits": { "start": "22:09.9", "end": "24:00.3" } },
+            "10": { "opening": { "start": "00:56.3", "end": "02:25.4" }, "ending": { "start": "22:30.9" } },
+            "11": { "opening": { "start": "00:14.3", "end": "01:43.4" }, "ending": { "start": "22:20", "end": "23:50" }, "postCredits": { "start": "23:50", "end": "24:00.7" } },
+            "12": { "opening": { "start": "00:57.4", "end": "02:26.4" }, "ending": { "start": "24:00.8" } },
+            "13": { "opening": null, "ending": { "start": "21:43" } }
+          }
+        }
+      }
+    },
+    {
       "title": "The Ramparts of Ice",
       "aliases": ["Rompiendo el hielo"],
       "tmdbId": 283428,
@@ -22,20 +83,20 @@
       "seasons": {
         "1": {
           "episodes": {
-            "1": { "opening": null, "ending": { "start": "20:23", "end": "21:52" }, "postCredits": { "start": "21:52", "end": "23:56" } },
-            "2": { "opening": { "start": "01:09", "end": "02:37" }, "ending": { "start": "22:27", "end": "25:36" } },
-            "3": { "opening": { "start": "01:35", "end": "03:03" }, "ending": { "start": "22:27", "end": "25:36" } },
-            "4": { "opening": null, "ending": { "start": "22:27", "end": "25:24" } },
-            "5": { "opening": { "start": "02:07", "end": "03:35" }, "ending": { "start": "20:10", "end": "21:39" }, "postCredits": { "start": "21:39", "end": "23:56" } },
-            "6": { "opening": { "start": "02:33", "end": "04:01" }, "ending": { "start": "22:27", "end": "25:30" } },
-            "7": { "opening": { "start": "02:50", "end": "04:18" }, "ending": { "start": "22:27", "end": "25:24" } },
-            "8": { "opening": { "start": "02:30", "end": "03:58" }, "ending": { "start": "21:04", "end": "22:33" }, "postCredits": { "start": "22:33", "end": "23:55" } },
-            "9": { "opening": { "start": "03:32", "end": "05:00" }, "ending": { "start": "22:27", "end": "25:22" } },
-            "10": { "opening": { "start": "01:07", "end": "02:35" }, "ending": { "start": "22:27", "end": "25:32" } },
-            "11": { "opening": { "start": "00:28", "end": "01:56" }, "ending": { "start": "22:05", "end": "23:34" }, "postCredits": { "start": "23:34", "end": "23:56" } },
-            "12": { "opening": { "start": "03:38", "end": "05:06" }, "ending": { "start": "20:53", "end": "22:22" }, "postCredits": { "start": "22:22", "end": "23:54" } },
-            "13": { "opening": { "start": "01:30", "end": "02:58" }, "ending": { "start": "22:27", "end": "25:28" } },
-            "14": { "opening": null, "ending": { "start": "23:46", "end": "25:14" } }
+            "1": { "opening": { "start": "05:33.1", "end": "07:03.1" }, "ending": { "start": "20:22.1", "end": "21:52.1" }, "postCredits": { "start": "21:52.1", "end": "23:55.8" } },
+            "2": { "opening": { "start": "01:08.3", "end": "02:36.9" }, "ending": { "start": "22:26.2" } },
+            "3": { "opening": { "start": "01:34.3", "end": "03:03.6" }, "ending": { "start": "22:26.3" } },
+            "4": { "opening": { "start": "01:37.4", "end": "03:06.4" }, "ending": { "start": "22:26.3" } },
+            "5": { "opening": { "start": "02:06.3", "end": "03:34.9" }, "ending": { "start": "20:09.1", "end": "21:39.1" }, "postCredits": { "start": "21:39.1", "end": "23:55.8" } },
+            "6": { "opening": { "start": "02:32.3", "end": "04:00.9" }, "ending": { "start": "22:26.2" } },
+            "7": { "opening": { "start": "02:49.3", "end": "04:17.9" }, "ending": { "start": "22:26.3" } },
+            "8": { "opening": { "start": "02:29.6", "end": "04:02.2" }, "ending": { "start": "21:03.1", "end": "22:33" }, "postCredits": { "start": "22:33", "end": "23:55.6" } },
+            "9": { "opening": { "start": "03:31.5", "end": "05:04.3" }, "ending": { "start": "22:26.3" } },
+            "10": { "opening": { "start": "01:06.3", "end": "02:35.3" }, "ending": { "start": "22:26.2" } },
+            "11": { "opening": { "start": "00:27.3", "end": "01:55.9" }, "ending": { "start": "22:04.1", "end": "23:34.1" }, "postCredits": { "start": "23:34.1", "end": "23:55.8" } },
+            "12": { "opening": { "start": "03:37.2", "end": "05:06.5" }, "ending": { "start": "20:52.2", "end": "22:22.2" }, "postCredits": { "start": "22:22.2", "end": "23:56.2" } },
+            "13": { "opening": { "start": "01:29.3", "end": "03:00.4" }, "ending": { "start": "22:26.2" } },
+            "14": { "opening": null, "ending": { "start": "23:45.8" } }
           }
         },
         "2": {

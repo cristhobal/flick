@@ -18,6 +18,7 @@ import { fetchDetailWithVideos } from "@/lib/tmdb"
 import { useScrollViewport } from "@/lib/scroll-container"
 import { useWatchState } from "@/lib/use-watch-state"
 import { episodeRefOf } from "@/lib/watch-progress"
+import { focusElement, isTV } from "@/lib/tv"
 
 
 const PREVIEW_OPEN_EVENT = "flick:movie-preview-open"
@@ -290,8 +291,9 @@ export default function MovieCard({
   }, [showSynopsis, synopsisHeight, pos.top])
 
   const handleCardEnter = () => {
-    // Disable hover preview on touch devices
-    if (window.matchMedia("(hover: none)").matches) return
+    // No hover preview on touch devices, nor on TV: the WebView "hovers"
+    // whatever scrolls under its idle pointer. There it's a long press.
+    if (isTV() || window.matchMedia("(hover: none)").matches) return
     setIsHoveringCard(true)
     clearTimeout(hideTimerRef.current)
     window.dispatchEvent(
@@ -325,8 +327,56 @@ export default function MovieCard({
     }, 120)
   }
 
+  // TV: no mouse to hover with, so holding OK on the card opens the preview
+  // (src/lib/tv.ts fires flick:tv-longpress), like MyOS's app options. The
+  // remote then moves inside it; Back closes it and returns to the card.
+  const posterRef = useRef<HTMLDivElement>(null)
+  const [tvOpen, setTvOpen] = useState(false)
+  useEffect(() => {
+    const card = cardRef.current
+    if (!card || !isTV()) return
+    const open = () => {
+      const rect = card.getBoundingClientRect()
+      const previewWidth = Math.min(360, window.innerWidth - 24)
+      const previewHeight = Math.min(460, window.innerHeight - 24)
+      const spaceRight = window.innerWidth - rect.right
+      const rawLeft = spaceRight >= previewWidth + 8 + PREVIEW_VIEWPORT_PADDING
+        ? rect.right + 8
+        : rect.left - previewWidth - 8
+      setPos({
+        left: Math.min(Math.max(PREVIEW_VIEWPORT_PADDING, rawLeft), window.innerWidth - previewWidth - PREVIEW_VIEWPORT_PADDING),
+        top: Math.min(Math.max(rect.top, PREVIEW_VIEWPORT_PADDING), window.innerHeight - previewHeight - PREVIEW_VIEWPORT_PADDING),
+      })
+      clearTimeout(showTimerRef.current)
+      clearTimeout(hideTimerRef.current)
+      window.dispatchEvent(new CustomEvent<string>(PREVIEW_OPEN_EVENT, { detail: previewIdRef.current }))
+      setTvOpen(true)
+      setShowSynopsis(false)
+      setShowExpanded(true)
+    }
+    card.addEventListener("flick:tv-longpress", open)
+    return () => card.removeEventListener("flick:tv-longpress", open)
+  }, [])
+
+  // Closed any other way (another card's preview, a scroll) it is no longer
+  // the remote's.
+  const tvPreview = tvOpen && showExpanded
+  // Opened from the remote: focus its first button.
+  useEffect(() => {
+    if (!tvPreview) return
+    const button = previewRef.current?.querySelector<HTMLElement>("button")
+    if (button) focusElement(button)
+  }, [tvPreview])
+
+  const closeTvPreview = useCallback(() => {
+    setTvOpen(false)
+    setShowExpanded(false)
+    setShowSynopsis(false)
+    if (posterRef.current) focusElement(posterRef.current)
+  }, [])
+
   const handleCardLeave = () => {
-    if (window.matchMedia("(hover: none)").matches) return
+    if (isTV() || window.matchMedia("(hover: none)").matches) return
     setIsHoveringCard(false)
     clearTimeout(showTimerRef.current)
     showTimerRef.current = undefined
@@ -394,6 +444,8 @@ export default function MovieCard({
             by light mode, and its many stops avoid the banding a plain 2-stop
             black-to-transparent gradient shows. */}
         <div
+          ref={posterRef}
+          data-tv-longpress
           className="relative aspect-[2/3] w-full cursor-pointer overflow-hidden bg-neutral-900 shadow-md transition-shadow duration-300 ease-out group-hover/card:shadow-xl light:shadow-[0_2px_10px_-2px_rgba(0,0,0,0.25)] light:group-hover/card:shadow-[0_16px_36px_-8px_rgba(0,0,0,0.35)]"
           onClick={handleClick}
         >
@@ -402,7 +454,8 @@ export default function MovieCard({
               src={imgSrc}
               alt={movie.title}
               className="h-full w-full object-cover transition-transform duration-500 ease-out will-change-transform group-hover/card:scale-105"
-              loading="lazy"
+              // The TV preloads every home poster (HomePage): take them at once.
+              loading={isTV() ? "eager" : "lazy"}
             />
           ) : (
             <div className={`h-full w-full bg-gradient-to-b ${getGenreGradient(movie.genre)}`} />
@@ -480,6 +533,13 @@ export default function MovieCard({
       {showExpanded && createPortal(
         <article
           ref={previewRef}
+          data-tv-layer={tvPreview || undefined}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && tvPreview) {
+              event.preventDefault()
+              closeTvPreview()
+            }
+          }}
           className="pointer-events-none fixed z-[9999] w-[min(360px,calc(100vw-24px))] overflow-hidden rounded-md bg-neutral-950/95 shadow-[0_24px_80px_rgba(0,0,0,0.75)] backdrop-blur-2xl animate-scale-in"
           style={{ left: pos.left, top: pos.top, bottom: pos.bottom }}
         >
@@ -537,6 +597,10 @@ export default function MovieCard({
                   className="h-9 flex-1 rounded-md bg-white text-xs font-semibold text-black hover:bg-neutral-200"
                   onClick={(e) => {
                     e.stopPropagation()
+                    if (tvPreview) {
+                      setTvOpen(false)
+                      setShowExpanded(false)
+                    }
                     onPlay?.(playableMovie)
                   }}
                 >

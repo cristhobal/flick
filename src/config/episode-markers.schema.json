@@ -38,6 +38,7 @@
     "markers": {
       "type": "object",
       "properties": {
+        "recap": { "$ref": "#/definitions/interval" },
         "opening": { "$ref": "#/definitions/interval" },
         "ending": { "$ref": "#/definitions/interval" },
         "postCredits": {
@@ -64,6 +65,7 @@
     "season": {
       "allOf": [{ "$ref": "#/definitions/markers" }],
       "properties": {
+        "recap": true,
         "opening": true,
         "ending": true,
         "episodes": {
@@ -82,6 +84,7 @@
         "title": { "type": "string", "description": "Nombre de la serie (carpeta del disco o título de TMDB)." },
         "aliases": { "type": "array", "items": { "type": "string" } },
         "tmdbId": { "type": "integer" },
+        "recap": true,
         "opening": true,
         "ending": true,
         "seasons": {

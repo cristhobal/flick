@@ -12,6 +12,11 @@ import { localMediaDevPlugin } from "./scripts/local-media-server.mjs"
 // code path is local-dev-only and never reached in production. Swap ass-renderer.ts
 // for a no-op stub with the same exports during the build so Rollup never has to
 // resolve jassub at all — dev keeps the real implementation untouched.
+// `FLICK_TV_BUILD=1 astro build` (scripts/tv-server.mjs): a production build of the
+// LOCAL library for the Android TV app, served from this PC only — into dist-tv/,
+// never dist/, so the Vercel deployment (TMDB) is untouched.
+const tvBuild = process.env.FLICK_TV_BUILD === "1"
+
 function assRendererProdStubPlugin() {
   let isBuild = false
   const stubPath = fileURLToPath(new URL("./src/lib/ass-renderer.prod-stub.ts", import.meta.url))
@@ -21,7 +26,8 @@ function assRendererProdStubPlugin() {
       isBuild = config.command === "build"
     },
     resolveId(/** @type {string} */ source) {
-      if (!isBuild) return null
+      // The TV build keeps real ASS rendering (module workers bundle fine).
+      if (!isBuild || tvBuild) return null
       if (/\/lib\/ass-renderer(\.ts)?$/.test(source) && !source.includes("prod-stub")) {
         return stubPath
       }
@@ -65,10 +71,19 @@ function spaFallbackDevPlugin() {
 
 export default defineConfig({
   output: "static",
+  ...(tvBuild ? { outDir: "./dist-tv" } : {}),
   vite: {
+    // true only in the TV build: picks the local catalog (see src/lib/use-catalog.ts).
+    define: { __FLICK_LOCAL__: JSON.stringify(tvBuild) },
+    ...(tvBuild ? { worker: { format: "es" } } : {}),
     // localMediaDevPlugin and spaFallbackDevPlugin both use apply: "serve", so they
     // only attach to `astro dev` and are fully absent from `astro build` / prod.
     plugins: [tailwindcss(), localMediaDevPlugin(), assRendererProdStubPlugin(), spaFallbackDevPlugin()],
+    // The Android TV app's build copies dist/ into android/ — not source.
+    server: { watch: { ignored: ["**/android/**"] } },
+    // Found only when a video first opens (the ASS subtitle worker), which made
+    // Vite re-optimize and reload the whole page mid-playback. Pre-bundle it.
+    optimizeDeps: { include: ["jassub/dist/worker/worker.js"] },
   },
   integrations: [react()],
 })

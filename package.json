@@ -14,7 +14,11 @@
     "astro": "astro",
     "lint": "eslint .",
     "format": "prettier --write \"**/*.{ts,tsx,astro}\"",
-    "typecheck": "astro check"
+    "typecheck": "astro check",
+    "test:watch-progress": "node --experimental-strip-types --test scripts/watch-progress.test.mjs",
+    "test:player-e2e": "node scripts/player-e2e.mjs",
+    "test:matroska-layout": "node --test scripts/matroska-layout.test.mjs",
+    "android:web": "astro build && node scripts/android-web.mjs"
   },
   "dependencies": {
     "@astrojs/react": "^5",

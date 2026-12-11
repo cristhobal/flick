@@ -58,7 +58,7 @@ export default function MovieCarousel({
       </div>
 
       <div className="relative">
-        <div className="pointer-events-none absolute top-0 bottom-0 left-0 z-10 flex w-12 items-center opacity-0 transition-all duration-500 group-hover/row:opacity-100 sm:pointer-events-auto sm:w-16" style={{ opacity: canScrollLeft ? undefined : 0, pointerEvents: canScrollLeft ? undefined : "none" }}>
+        <div data-tv-skip className="pointer-events-none absolute top-0 bottom-0 left-0 z-10 flex w-12 items-center opacity-0 transition-all duration-500 group-hover/row:opacity-100 sm:pointer-events-auto sm:w-16" style={{ opacity: canScrollLeft ? undefined : 0, pointerEvents: canScrollLeft ? undefined : "none" }}>
           <div className="absolute inset-0 bg-gradient-to-r from-black/70 via-black/30 to-transparent" />
           <Button
             variant="ghost"
@@ -72,6 +72,7 @@ export default function MovieCarousel({
 
         <div
           ref={scrollStateRef}
+          data-tv-row
           className="hide-scrollbar flex flex-nowrap gap-2 overflow-x-auto pb-2 scroll-smooth sm:gap-3 sm:pb-4"
         >
           {items.map((movie, i) => (
@@ -90,7 +91,7 @@ export default function MovieCarousel({
           ))}
         </div>
 
-        <div className="pointer-events-none absolute top-0 right-0 bottom-0 z-10 flex w-12 items-center justify-end opacity-0 transition-all duration-500 group-hover/row:opacity-100 sm:pointer-events-auto sm:w-16" style={{ opacity: canScrollRight ? undefined : 0, pointerEvents: canScrollRight ? undefined : "none" }}>
+        <div data-tv-skip className="pointer-events-none absolute top-0 right-0 bottom-0 z-10 flex w-12 items-center justify-end opacity-0 transition-all duration-500 group-hover/row:opacity-100 sm:pointer-events-auto sm:w-16" style={{ opacity: canScrollRight ? undefined : 0, pointerEvents: canScrollRight ? undefined : "none" }}>
           <div className="absolute inset-0 bg-gradient-to-l from-black/70 via-black/30 to-transparent" />
           <Button
             variant="ghost"

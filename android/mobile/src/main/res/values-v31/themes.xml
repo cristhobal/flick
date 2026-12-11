@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12+ launch screen: plain, the V on screen is the app's own splash
+         (MobileActivity), the opening's first frame (public/vicio-intro.js). -->
+    <style name="Theme.Vicio" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/vicio_background</item>
+        <item name="android:statusBarColor">@color/vicio_background</item>
+        <item name="android:navigationBarColor">@color/vicio_background</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:windowSplashScreenBackground">@color/vicio_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_blank</item>
+    </style>
+</resources>

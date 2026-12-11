@@ -1,0 +1,7 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+# Built UI, copied by `pnpm android:web`
+app/src/main/assets/web/

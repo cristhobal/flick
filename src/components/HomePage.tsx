@@ -1,22 +1,30 @@
 "use client"
 
-import { useState, useMemo, useCallback, useEffect, Suspense, Fragment } from "react"
+import { isTV } from "@/lib/tv"
+import { useState, useMemo, useCallback, useEffect, useRef, useSyncExternalStore, Suspense, Fragment } from "react"
 import Header from "@/components/Header"
 import HeroSection from "@/components/HeroSection"
 import MovieCarousel from "@/components/MovieCarousel"
 import FlickTextLoader from "@/components/FlickTextLoader"
+import LibraryUnavailableScreen from "@/components/LibraryUnavailableScreen"
 import { Spinner } from "@/components/ui/spinner"
 import { useCatalog } from "@/lib/use-catalog"
 import { getPlayableMovie, type Movie } from "@/lib/data"
-import { listWatchProgress } from "@/lib/watch-progress"
+import { listContinueWatching, resolveSeriesTarget, WATCH_PROGRESS_EVENT, type EpisodeRef } from "@/lib/watch-progress"
 import { actorPath, categoryPath, contentPath, creditContentPath, parseActorRoute, parseBrowseRoute, parseContentRoute, samePath, sectionPath, slugifyTitle, watchPath, type ParsedContentRoute } from "@/lib/routes"
 import { useI18n } from "@/i18n/I18nProvider"
+import { translateGenre } from "@/i18n/translations"
 import { buildHomeGenreCategories } from "@/lib/home-rows"
 import { useScrollViewport } from "@/lib/scroll-container"
 import { lazyWithReload } from "@/lib/lazy-with-reload"
-import { collectHomeImageUrls, preloadImages } from "@/lib/image-preload"
+import { publishFeatured } from "@/lib/featured-sync"
+import { signalVicioReady, takeLaunchPath } from "@/lib/tv"
+import { collectHomeImageUrls, collectTvHeroImageUrls, collectTvHomeImageUrls, preloadImages } from "@/lib/image-preload"
 
 const SearchPage = lazyWithReload(() => import("@/components/SearchPage"))
+const TvHome = lazyWithReload(() => import("@/components/TvHome"))
+const TvBrowse = lazyWithReload(() => import("@/components/TvBrowse"))
+const noSubscribe = () => () => {}
 const LibraryPage = lazyWithReload(() => import("@/components/LibraryPage"))
 const PlayerPage = lazyWithReload(() => import("@/components/PlayerPage"))
 const CategoryPage = lazyWithReload(() => import("@/components/CategoryPage"))
@@ -34,6 +42,25 @@ const HERO_MIN_RATING = 6.5
 // Resolves a watch-progress entry's id back to the actual playable Movie —
 // either a standalone catalog item, or one specific episode nested inside a
 // series/anime's seriesEpisodes.
+/** A series' playable episodes, as the resume logic (watch-progress.ts) needs them. */
+function playableEpisodeRefs(series: Movie | undefined): EpisodeRef[] {
+  return (series?.seriesEpisodes || [])
+    .filter((episode) => Boolean(episode.trailerUrl))
+    .map((episode) => ({ id: episode.id, season: episode.seasonNumber, episode: episode.episodeNumber }))
+}
+
+/**
+ * What Play opens: a movie or an episode as it is; a series on the episode its
+ * history says (the one left mid-way, or the next after the last finished — see
+ * resolveSeriesTarget), never blindly its first.
+ */
+function resolvePlayable(movie: Movie): Movie | null {
+  if (movie.trailerUrl) return movie
+  const episodes = movie.seriesEpisodes?.filter((episode) => Boolean(episode.trailerUrl)) || []
+  const target = resolveSeriesTarget(movie.id, playableEpisodeRefs(movie))
+  return episodes.find((episode) => episode.id === target?.id) || getPlayableMovie(movie)
+}
+
 function findPlayableById(allMovies: Movie[], id: string): Movie | null {
   for (const item of allMovies) {
     if (item.id === id) return item
@@ -161,6 +188,14 @@ export default function HomePage() {
   const [categoryType, setCategoryType] = useState<"movie" | "series" | "anime">("movie")
   const [categoryGenre, setCategoryGenre] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState("")
+  // Flick TV app: its own home layout (TvHome).
+  const tv = useSyncExternalStore(noSubscribe, isTV, () => false)
+  // TV: the search screen was opened from the header and stays until closed.
+  const searchScreenRef = useRef(false)
+  const openSearchScreen = useCallback(() => {
+    searchScreenRef.current = true
+    setView("search")
+  }, [])
   const [searchResults, setSearchResults] = useState<Movie[]>([])
   const [searchLoading, setSearchLoading] = useState(false)
   const [selectedMovie, setSelectedMovie] = useState<Movie | null>(null)
@@ -175,24 +210,35 @@ export default function HomePage() {
   const [heroMovieId, setHeroMovieId] = useState<string | null>(null)
   const [visibleHero, setVisibleHero] = useState<Movie | null>(null)
   const [exitingHero, setExitingHero] = useState<Movie | null>(null)
-  const [watchProgressEntries, setWatchProgressEntries] = useState<ReturnType<typeof listWatchProgress>>([])
+  // Bumped whenever the watch history changes (and on landing back home), so
+  // "Continue Watching" is rebuilt from it.
+  const [watchHistoryVersion, setWatchHistoryVersion] = useState(0)
 
   // Re-read progress every time the user lands back on the home view (e.g.
   // after watching something) so "Continue Watching" reflects the latest
   // position without needing a full page reload.
   useEffect(() => {
-    if (view === "home") setWatchProgressEntries(listWatchProgress())
+    if (view === "home") setWatchHistoryVersion((n) => n + 1)
   }, [view])
+  useEffect(() => {
+    const bump = () => setWatchHistoryVersion((n) => n + 1)
+    window.addEventListener(WATCH_PROGRESS_EVENT, bump)
+    return () => window.removeEventListener(WATCH_PROGRESS_EVENT, bump)
+  }, [])
 
+  // One card per movie left mid-way and per series on the episode it would open
+  // (resume or next), newest first.
   const continueWatchingItems = useMemo(() => {
-    return watchProgressEntries
+    if (watchHistoryVersion === 0) return []
+    const seriesById = new Map(allMovies.filter((item) => item.seriesEpisodes?.length).map((item) => [item.id, item]))
+    return listContinueWatching((seriesId) => playableEpisodeRefs(seriesById.get(seriesId)))
       .map((entry) => {
         const movie = findPlayableById(allMovies, entry.id)
         if (!movie) return null
-        return { movie, progressRatio: entry.duration > 0 ? entry.currentTime / entry.duration : 0 }
+        return { movie, progressRatio: entry.ratio }
       })
       .filter((item): item is { movie: Movie; progressRatio: number } => item !== null)
-  }, [watchProgressEntries, allMovies])
+  }, [watchHistoryVersion, allMovies])
 
   const continueWatchingProgressById = useMemo(
     () => new Map(continueWatchingItems.map(({ movie, progressRatio }) => [movie.id, progressRatio])),
@@ -206,6 +252,7 @@ export default function HomePage() {
   }, [])
 
   const goHome = useCallback((replace = false) => {
+    searchScreenRef.current = false
     setView("home")
     setCurrentPage("home")
     setSelectedMovie(null)
@@ -287,10 +334,22 @@ export default function HomePage() {
     return scored.sort((a, b) => b.score - a.score).slice(0, HERO_POOL_SIZE)
   }, [allMovies, trendingTmdbIds, hasHeroSynopsis, getAffinity, getUserAffinity])
 
+  // Local mode: the TV launcher (MyOS) features the same titles in its hero.
+  useEffect(() => {
+    if (!(import.meta.env.DEV || __FLICK_LOCAL__) || scoredHeroCandidates.length === 0) return
+    publishFeatured(
+      scoredHeroCandidates.map(({ item }) => item),
+      (movie) => translateGenre(movie.genre.split(",")[0]?.trim() || "", lang),
+      (count) => `${count} ${count === 1 ? t("common.season") : t("common.seasons")}`,
+    )
+  }, [scoredHeroCandidates, lang, t])
+
+  // The next title in the pool's order, wrapping around: every candidate gets its
+  // turn (picking "the best one that isn't on screen" only ever swapped the top two).
   const chooseNextHero = useCallback((currentId: string | null) => {
-    const alternatives = scoredHeroCandidates.filter(({ item }) => item.id !== currentId)
-    const pool = alternatives.length > 0 ? alternatives : scoredHeroCandidates
-    return pool[0]?.item.id || null
+    if (scoredHeroCandidates.length === 0) return null
+    const index = scoredHeroCandidates.findIndex(({ item }) => item.id === currentId)
+    return scoredHeroCandidates[(index + 1) % scoredHeroCandidates.length].item.id
   }, [scoredHeroCandidates])
 
   useEffect(() => {
@@ -348,7 +407,8 @@ export default function HomePage() {
     if (!trimmedQuery) {
       setSearchResults([])
       setSearchLoading(false)
-      setView("home")
+      // The TV search screen stays open with an empty query (its keyboard is there).
+      if (!searchScreenRef.current) setView("home")
       return
     }
 
@@ -378,6 +438,20 @@ export default function HomePage() {
     return items
       .flatMap((item) => item.genre.split(",").map((genre) => genre.trim()).filter(Boolean))
       .find((genre) => slugifyTitle(genre) === genreSlug) || null
+  }, [])
+
+  // Opened from the TV launcher on a title (flick://movie/123-…, MainActivity): the
+  // router below reads the address, so the title's path goes there first.
+  useEffect(() => {
+    const open = () => {
+      const path = takeLaunchPath()
+      if (!path || !parseContentRoute(path) || samePath(path)) return
+      window.history.pushState(null, "", path)
+      window.dispatchEvent(new PopStateEvent("popstate"))
+    }
+    open()
+    window.addEventListener("flick:launch-path", open)
+    return () => window.removeEventListener("flick:launch-path", open)
   }, [])
 
   useEffect(() => {
@@ -488,7 +562,7 @@ export default function HomePage() {
   }, [goHome, setPath, trackGenreView])
 
   const handlePlay = useCallback((movie: Movie) => {
-    const playable = getPlayableMovie(movie)
+    const playable = resolvePlayable(movie)
     if (!playable) return
     trackGenreView(movie.genre)
     setSelectedMovie(playable)
@@ -558,6 +632,31 @@ export default function HomePage() {
     setSelectedTypes((previous) => previous.includes(type) ? previous.filter((item) => item !== type) : [...previous, type])
   }, [])
 
+  // The TV search shows these under its suggestions while nothing is typed:
+  // the most popular titles and the best rated, one card per title.
+  const searchSuggestedRows = useMemo(() => {
+    const seen = new Set<string>()
+    const titles = allMovies.filter((movie) => {
+      if (!movie.posterPath || movie.seriesTitle) return false
+      const key = `${movie.type}-${movie.tmdbId || movie.id}`
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+    const popular = [...titles]
+      .sort((a, b) => Number(trendingTmdbIds.has(b.tmdbId)) - Number(trendingTmdbIds.has(a.tmdbId)) || (b.popularity ?? 0) - (a.popularity ?? 0))
+      .slice(0, 8)
+    const popularIds = new Set(popular.map((movie) => movie.id))
+    const topRated = titles
+      .filter((movie) => !popularIds.has(movie.id) && movie.rating > 0)
+      .sort((a, b) => b.rating - a.rating)
+      .slice(0, 8)
+    return [
+      { title: t("search.mostViewed"), items: popular },
+      { title: t("search.topRated"), items: topRated },
+    ].filter((row) => row.items.length > 0)
+  }, [allMovies, trendingTmdbIds, t])
+
   const movies = tmdb.movies
   const series = tmdb.series
   const anime = tmdb.anime
@@ -574,11 +673,39 @@ export default function HomePage() {
     if (!PRELOAD_HOME_IMAGES || loading || error || imagesReady) return
     const controller = new AbortController()
     const heroes = [tmdbHero, ...scoredHeroCandidates.map(({ item }) => item)]
+    if (tv) {
+      // The TV holds its opening until the whole home is ready: the hero it
+      // shows (picked just after the catalog loads), every row's posters and
+      // TvHome's code — scrolling never reaches an empty card. The hero's other
+      // titles (it rotates) follow in the background.
+      if (!hero && scoredHeroCandidates.length > 0) return
+      const continueRow = { title: "", items: continueWatchingItems.map(({ movie }) => movie) }
+      Promise.all([
+        preloadImages(collectTvHomeImageUrls(hero, [continueRow, ...homeCategories]), undefined, controller.signal),
+        import("@/components/TvHome"),
+      ])
+        .catch(() => {})
+        .then(() => {
+          if (controller.signal.aborted) return
+          setImagesReady(true)
+          void preloadImages(collectTvHeroImageUrls(heroes)).catch(() => {})
+        })
+      return () => controller.abort()
+    }
     preloadImages(collectHomeImageUrls(heroes, homeCategories), undefined, controller.signal)
       .catch(() => {})
       .then(() => { if (!controller.signal.aborted) setImagesReady(true) })
     return () => controller.abort()
-  }, [loading, error, imagesReady, tmdbHero, scoredHeroCandidates, homeCategories])
+  }, [loading, error, imagesReady, tmdbHero, scoredHeroCandidates, homeCategories, tv, hero, continueWatchingItems])
+
+  // The TV app's opening (public/vicio-intro.js) stays until the app has
+  // something to show. On the TV's home, TvHome says so once its first screen
+  // is painted.
+  useEffect(() => {
+    if (loading || (!imagesReady && !error)) return
+    if (tv && view === "home" && !error) return
+    signalVicioReady()
+  }, [loading, imagesReady, error, tv, view])
 
   const selectedSeries = useMemo(() => {
     if (!selectedMovie) return undefined
@@ -619,6 +746,11 @@ export default function HomePage() {
     movie: t("common.movies"),
     series: t("common.series"),
     anime: t("common.anime"),
+  }
+
+  // The library's disk (or the PC) isn't there: nothing here could play.
+  if (tmdb.unavailable) {
+    return <LibraryUnavailableScreen reason={tmdb.unavailable.reason} checking={tmdb.checking ?? false} onRetry={tmdb.retry ?? (() => window.location.reload())} />
   }
 
   if (view === "detail" && selectedMovie) {
@@ -671,6 +803,60 @@ export default function HomePage() {
     )
   }
 
+  // TV sections: the rail, filter tabs and a poster grid (TvBrowse).
+  const tvShell = {
+    currentPage,
+    hasSeries: series.length > 0,
+    hasAnime: anime.length > 0,
+    onNavigate: handleNavigate,
+    onOpenSearch: openSearchScreen,
+    onPlay: handlePlay,
+    onDetails: handleDetails,
+  }
+  const tvDetailsModal = detailsOpen && (
+    <Suspense fallback={null}>
+      <MovieDetailsModal movie={selectedMovie} open={detailsOpen} onOpenChange={setDetailsOpen} onPlay={handlePlay} />
+    </Suspense>
+  )
+
+  if (view === "category" && tv) {
+    const genres = [...new Set(categoryItems.flatMap((item) => item.genre.split(",").map((g) => g.trim()).filter(Boolean)))]
+      .sort((a, b) => translateGenre(a, lang).localeCompare(translateGenre(b, lang)))
+    const groups = [
+      { id: "", label: t("common.all"), items: categoryItems },
+      ...genres.map((genre) => ({
+        id: genre,
+        label: translateGenre(genre, lang),
+        items: categoryItems.filter((item) => item.genre.split(",").map((g) => g.trim()).includes(genre)),
+      })),
+    ]
+    return (
+      <PageTransition key={`category-${categoryType}`}>
+        <Suspense fallback={<PageFallback />}>
+          <TvBrowse key={categoryType} title={categoryTitles[categoryType]} groups={groups} initialGroup={categoryGenre ?? ""} {...tvShell} />
+        </Suspense>
+        {tvDetailsModal}
+      </PageTransition>
+    )
+  }
+
+  if (view === "library" && tv) {
+    const groups = [
+      { id: "all", label: t("library.everything"), items: allMovies },
+      ...(movies.length ? [{ id: "movies", label: t("common.movies"), items: movies }] : []),
+      ...(series.length ? [{ id: "series", label: t("common.series"), items: series }] : []),
+      ...(anime.length ? [{ id: "anime", label: t("common.anime"), items: anime }] : []),
+    ]
+    return (
+      <PageTransition key="library">
+        <Suspense fallback={<PageFallback />}>
+          <TvBrowse title={t("nav.library")} groups={groups} {...tvShell} />
+        </Suspense>
+        {tvDetailsModal}
+      </PageTransition>
+    )
+  }
+
   if (view === "category") {
     return (
       <PageTransition key="category">
@@ -704,6 +890,7 @@ export default function HomePage() {
             results={searchResults}
             isLoading={searchLoading}
             onClose={() => {
+              searchScreenRef.current = false
               setSearchQuery("")
               setSearchResults([])
               goHome()
@@ -721,6 +908,7 @@ export default function HomePage() {
             onReset={handleFilterReset}
             filterOpen={filterOpen}
             onFilterOpenChange={setFilterOpen}
+            suggestedRows={tv ? searchSuggestedRows : undefined}
           />
         </Suspense>
         {detailsOpen && (
@@ -760,12 +948,46 @@ export default function HomePage() {
   if (loading || (!imagesReady && !error)) return <LoadingScreen />
   if (error) return <ErrorScreen message={error} />
 
+  if (tv) {
+    const continueRow = continueWatchingItems.length > 0
+      ? [{
+          title: t("home.continue"),
+          items: continueWatchingItems.map(({ movie }) => movie),
+          progress: (movie: Movie) => continueWatchingProgressById.get(movie.id),
+        }]
+      : []
+    const rows = [...continueRow, ...homeCategories.map((category) => ({ title: category.title, items: category.items }))]
+    return (
+      <PageTransition key="home">
+        <Suspense fallback={<PageFallback />}>
+          <TvHome
+            featured={visibleHero ?? hero}
+            rows={rows}
+            currentPage={currentPage}
+            hasSeries={series.length > 0}
+            hasAnime={anime.length > 0}
+            onNavigate={handleNavigate}
+            onOpenSearch={openSearchScreen}
+            onPlay={handlePlay}
+            onDetails={handleDetails}
+          />
+        </Suspense>
+        {detailsOpen && (
+          <Suspense fallback={null}>
+            <MovieDetailsModal movie={selectedMovie} open={detailsOpen} onOpenChange={setDetailsOpen} onPlay={handlePlay} />
+          </Suspense>
+        )}
+      </PageTransition>
+    )
+  }
+
   return (
     <PageTransition key="home">
       <div className="min-h-screen bg-black">
         <Header
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
+          onOpenSearch={openSearchScreen}
           onNavigate={handleNavigate}
           currentPage={currentPage}
           hasSeries={series.length > 0}
