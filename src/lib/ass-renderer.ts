@@ -36,6 +36,13 @@
 // inside it per instance, removing it on cleanup.
 import { useEffect, useRef, useState } from "react"
 import JASSUB from "jassub"
+import {
+  NATIVE_SUBTITLE_PREFIX,
+  TEXT_SUBTITLE_HEADER,
+  assTrackHeader,
+  sampleToAss,
+  subscribeNativeSubtitles,
+} from "@/lib/native-subtitles"
 // The worker script is dist/worker/worker.js — the RPC wrapper that actually exposes
 // the ASSRenderer class (via abslink/comlink) for the main thread to talk to. It's easy
 // to mistake dist/wasm/jassub-worker.js for the worker entry point since it also looks
@@ -99,6 +106,8 @@ interface TrackData {
   ranges: Array<[number, number]>
   windowInFlight: boolean
   fullRequested: boolean
+  // Native tracks: the current instance already has the header and lines so far.
+  shown?: boolean
   // Set by whichever effect run currently displays this track. Network responses
   // only update the data above and then call this, so a response that lands after
   // the effect re-ran (new instance, …) still reaches the screen.
@@ -155,6 +164,45 @@ function fetchSystemFont(family: string): Promise<Uint8Array | null> {
 function withWindow(url: string, start: number, end: number): string {
   const separator = url.includes("?") ? "&" : "?"
   return `${url}${separator}start=${start.toFixed(2)}&end=${end.toFixed(2)}`
+}
+
+// The file's embedded fonts by family name (lowercase) → their URLs, from the server
+// (it reads each font's name table). null = unknown: then every embedded font is
+// handed over at once, as before.
+const embeddedFontIndexCache = new Map<string, Promise<Map<string, string[]> | null>>()
+
+function embeddedFontIndex(fontUrls: string[]): Promise<Map<string, string[]> | null> {
+  if (fontUrls.length === 0) return Promise.resolve(new Map())
+  const key = fontUrls.join(",")
+  let pending = embeddedFontIndexCache.get(key)
+  if (!pending) {
+    const byIndex = new Map<number, string>()
+    for (const url of fontUrls) {
+      const attachment = new URL(url, location.href).searchParams.get("attachment")
+      if (attachment !== null) byIndex.set(Number(attachment), url)
+    }
+    const indexUrl = new URL(fontUrls[0], location.href)
+    indexUrl.search = "?families=1"
+    pending = fetch(indexUrl.pathname + indexUrl.search)
+      .then(async (res) => {
+        if (!res.ok) return null
+        const list = (await res.json()) as Array<{ index: number; families: string[] }>
+        const index = new Map<string, string[]>()
+        for (const font of list) {
+          const url = byIndex.get(font.index)
+          if (!url) continue
+          for (const family of font.families) {
+            const urls = index.get(family) ?? []
+            urls.push(url)
+            index.set(family, urls)
+          }
+        }
+        return index
+      })
+      .catch(() => null)
+    embeddedFontIndexCache.set(key, pending)
+  }
+  return pending
 }
 
 // Families already handed to a given instance's libass.
@@ -225,8 +273,11 @@ export function useAssSubtitle(
         workerUrl,
         wasmUrl,
         modernWasmUrl,
-        // Fonts embedded in the MKV (signs, and often the dialogue font too).
-        fonts: fontUrls,
+        // Fonts embedded in the MKV (signs, and often the dialogue font too) are
+        // handed over per family as tracks ask for them (prepareFonts below): all
+        // of them up front could be tens of MB inside the WASM heap, which a TV box
+        // can't hold — the worker crashed and no subtitle ever showed.
+        fonts: [],
         // JASSUB defaults `defaultFont` to "liberation sans" when it's omitted, so
         // providing the font data under that exact key gives libass a guaranteed
         // fallback for every glyph. (Do NOT pass `defaultFont` — that suppresses
@@ -306,11 +357,35 @@ export function useAssSubtitle(
     // picked on a paused video stayed invisible until playback resumed.
     const loadedFonts = loadedFontsFor(instance)
     const prepareFonts = async (text: string) => {
+      const embedded = await embeddedFontIndex(fontUrls)
+      if (cancelled) return
+      const urls: string[] = []
+      // Index unknown: every embedded font, once (the old behaviour).
+      if (!embedded && !loadedFonts.has("\u0000embedded")) {
+        loadedFonts.add("\u0000embedded")
+        urls.push(...fontUrls)
+      }
       const wanted = fontFamilies(text).filter((family) => !loadedFonts.has(family.toLowerCase()))
-      if (wanted.length === 0) return
       for (const family of wanted) loadedFonts.add(family.toLowerCase())
-      const fonts = (await Promise.all(wanted.map(fetchSystemFont))).filter((font): font is Uint8Array => font !== null)
-      if (fonts.length > 0 && !cancelled) await instance.renderer.addFonts(fonts).catch(() => {})
+      // Embedded fonts first (every file of the family: regular, bold, italic…),
+      // the system's only for families the file doesn't carry.
+      const system: string[] = []
+      for (const family of wanted) {
+        const own = embedded?.get(family.toLowerCase())
+        if (!own) {
+          system.push(family)
+          continue
+        }
+        for (const url of own) {
+          if (loadedFonts.has(url)) continue
+          loadedFonts.add(url)
+          urls.push(url)
+        }
+      }
+      const fonts = (await Promise.all(system.map(fetchSystemFont))).filter((font): font is Uint8Array => font !== null)
+      if (cancelled) return
+      if (urls.length > 0) await instance.renderer.addFonts(urls).catch(() => {})
+      if (fonts.length > 0) await instance.renderer.addFonts(fonts).catch(() => {})
     }
 
     // Serialised, so a slower font fetch for an earlier track can't land its
@@ -359,6 +434,42 @@ export function useAssSubtitle(
     if (track.complete) show(track.full)
     else if (track.header) show(partialTrack(track))
     else show(EMPTY_TRACK)
+
+    // TV app: the lines come from the native player as it reads the file (see
+    // native-subtitles.ts) — nothing to fetch, and they arrive ahead of the playhead.
+    if (url.startsWith(NATIVE_SUBTITLE_PREFIX)) {
+      const trackId = url.slice(NATIVE_SUBTITLE_PREFIX.length)
+      // Already up through the block above when the header was known.
+      track.shown = Boolean(track.header)
+      const unsubscribe = subscribeNativeSubtitles((event) => {
+        if (event.track !== trackId || !isCurrent()) return
+        const ass = event.mime === "text/x-ssa"
+        if (!track.header) {
+          if (ass && event.header) track.header = assTrackHeader(event.header)
+          else if (!ass) track.header = TEXT_SUBTITLE_HEADER
+        }
+        const fresh: string[] = []
+        for (const [time, sample] of event.samples) {
+          const line = sampleToAss(event.mime, time, sample)
+          if (line && !track.lines.has(line)) {
+            track.lines.add(line)
+            fresh.push(line)
+          }
+        }
+        // An ASS track's lines wait for its header (styles) before going up.
+        if (!track.header) return
+        if (!track.shown) {
+          track.shown = true
+          show(partialTrack(track))
+        } else if (fresh.length > 0) {
+          append(fresh)
+        }
+      })
+      return () => {
+        cancelled = true
+        unsubscribe()
+      }
+    }
 
     const acceptFull = (text: string) => {
       track.complete = true

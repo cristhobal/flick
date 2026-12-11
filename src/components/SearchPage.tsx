@@ -1,6 +1,10 @@
 "use client"
 
-import { useRef, useEffect } from "react"
+import { useRef, useEffect, useSyncExternalStore } from "react"
+import TvSearch from "@/components/TvSearch"
+import { isTV } from "@/lib/tv"
+
+const noSubscribe = () => () => {}
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -30,6 +34,8 @@ interface SearchPageProps {
   onReset: () => void
   filterOpen: boolean
   onFilterOpenChange: (open: boolean) => void
+  /** TV only: rows of titles shown under the suggestions while nothing is typed. */
+  suggestedRows?: { title: string; items: Movie[] }[]
 }
 
 export default function SearchPage({
@@ -51,14 +57,31 @@ export default function SearchPage({
   onReset,
   filterOpen,
   onFilterOpenChange,
+  suggestedRows,
 }: SearchPageProps) {
   const inputRef = useRef<HTMLInputElement>(null)
   const { lang, t } = useI18n()
   const suggestions = ["Acción", "Comedia", "Terror", "Anime", "4K", "Series", "Drama", "Ciencia Ficción", "Suspenso", "Documental"]
+  const tv = useSyncExternalStore(noSubscribe, isTV, () => false)
 
   useEffect(() => {
-    inputRef.current?.focus()
-  }, [])
+    if (!tv) inputRef.current?.focus()
+  }, [tv])
+
+  if (tv) {
+    return (
+      <TvSearch
+        query={query}
+        onQueryChange={onQueryChange}
+        results={results}
+        isLoading={isLoading}
+        onClose={onClose}
+        onPlay={onPlay}
+        onDetails={onDetails}
+        suggestedRows={suggestedRows}
+      />
+    )
+  }
 
   return (
     <div className="min-h-screen bg-black">

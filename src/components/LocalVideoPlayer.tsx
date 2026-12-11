@@ -21,10 +21,12 @@
 // to the <video> through MediaSource, and the <video> itself plays the sound. There is
 // no <audio> element and nothing to keep in sync, so the paths below that exist only to
 // lock two elements together (useMediaSync, reloadAudio, the audio watchdog) are off.
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { createPortal } from "react-dom"
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Spinner } from "@/components/ui/spinner"
+import PlayerEpisodePicker from "@/components/PlayerEpisodePicker"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -40,7 +42,10 @@ import { useAssSubtitle } from "@/lib/ass-renderer"
 import { resolveEpisodeMarkers, type MarkerInterval } from "@/lib/episode-markers"
 import { activeCueHtml, useParsedSubtitles, type SubtitleCue } from "@/lib/vtt-subtitles"
 import { backdropUrl, posterUrl, type Movie } from "@/lib/data"
-import { clearWatchProgress, getWatchProgress, saveWatchProgress } from "@/lib/watch-progress"
+import { getWatchProgress, markWatched, recordPlaybackActivity, saveWatchProgress } from "@/lib/watch-progress"
+import { castOpening, useCastReceiver, type CastPlayerControls } from "@/lib/cast/use-cast-receiver"
+import { cast, castAvailable, onCastHandBack, useCast } from "@/lib/cast/sender"
+import { CastButton, CastPicker, CastSessionPanel } from "@/components/cast/CastControls"
 import {
   fileKey,
   GLOBAL_PREFS_KEY,
@@ -68,6 +73,7 @@ import {
   Gauge,
   RotateCcw,
   RotateCw,
+  ListRestart,
   Star,
   SkipForward,
   SkipBack,
@@ -76,8 +82,22 @@ import {
   X,
 } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { focusElement, isTV } from "@/lib/tv"
+import {
+  attachNativeVideo,
+  decidePlayback,
+  nativeCaps,
+  type NativeSubtitleChoice,
+  type NativeVideo,
+  type VideoFacts,
+} from "@/lib/native-video"
+import { playerLog } from "@/lib/player-log"
+import { NATIVE_SUBTITLE_PREFIX, nativeSubtitleCodec } from "@/lib/native-subtitles"
+import { usePlaybackMetrics } from "@/lib/playback-metrics"
 
 const VIDEO_API_PREFIX = "/api/local-video/"
+// How long before an episode's end the next one's file is read ahead (native player).
+const NEXT_PREWARM_LEAD_S = 240
 const THUMBNAIL_API_PREFIX = "/api/local-thumbnail/"
 const THUMBNAIL_PREGEN_API_PREFIX = "/api/local-thumbnail-pregenerate/"
 const OFF_VALUE = "off"
@@ -137,7 +157,28 @@ const PAUSE_INFO_DELAY_MS = 5000
 // "You're watching" card shown as an episode starts (see nowPlayingPhase).
 const NOW_PLAYING_VISIBLE_MS = 5000
 const NOW_PLAYING_FADE_MS = 500
+// Below Tailwind's `sm`: a phone in portrait.
+const NARROW_QUERY = "(max-width: 639.98px)"
+// A phone or tablet (touch first), in either orientation.
+const TOUCH_QUERY = "(pointer: coarse) and (hover: none)"
+function subscribeNarrow(onChange: () => void) {
+  const query = window.matchMedia(NARROW_QUERY)
+  query.addEventListener("change", onChange)
+  return () => query.removeEventListener("change", onChange)
+}
+
 const SKIP_SECONDS = 10
+// Left/right on the timeline (remote, keyboard) preview the new position over a
+// carousel of frames SKIP_SECONDS apart, and only seek once the presses stop (or
+// on OK): a run of presses is one seek, not one per press. Holding the key moves
+// further per repeat the longer it's held: [seconds held, seconds per step].
+const KEY_SCRUB_COMMIT_MS = 900
+// How long the carousel stays up after the seek, so the frame you stopped on
+// doesn't vanish the instant the video jumps there.
+const KEY_SCRUB_LINGER_MS = 1500
+const KEY_SCRUB_HOLD_STEPS: ReadonlyArray<readonly [number, number]> = [[0, 10], [2, 30], [4, 60]]
+// Frames each side of the selected one (the outer ones are cut by the screen edge).
+const KEY_SCRUB_SIDE_FRAMES = 3
 // Touch: press and hold the left half of the picture to rewind, the right half to
 // fast-forward. The hold has to last HOLD_DELAY_MS without the finger wandering off
 // (a drag is a scroll, a short touch is a tap), and the speed steps up the longer it
@@ -193,6 +234,8 @@ type FullscreenDocument = Document & { webkitFullscreenElement?: Element | null;
 
 interface Track {
   index: number
+  // Subtitles: position among all the file's streams (the Matroska track number - 1).
+  streamIndex?: number
   codec: string
   language: string
   title: string
@@ -261,6 +304,10 @@ interface VideoInfo {
   // this file must go through the remux pipeline.
   startTime?: number
   remux?: boolean
+  // The video stream's codec, size, frame rate and depth, and the file's bit rate:
+  // what the TV app checks against the box's decoders (native-video.ts).
+  video?: VideoFacts | null
+  bitRate?: number
   // Set when the server couldn't probe the file (track lists are then empty).
   error?: string
 }
@@ -374,6 +421,7 @@ interface LocalVideoPlayerProps {
   // The episode before this one — with nextEpisode, drives the fullscreen
   // previous/next buttons in the control bar. Both play through onPlayNext.
   previousEpisode?: Movie | null
+  episodes?: Movie[]
   onPlayNext?: (movie: Movie) => void
   // The movie/episode currently playing — feeds the "paused for a while" info
   // card (title, season/episode, synopsis, rating…) shown over the frozen frame.
@@ -394,6 +442,7 @@ export default function LocalVideoPlayer({
   title,
   nextEpisode = null,
   previousEpisode = null,
+  episodes = [],
   onPlayNext,
   media = null,
   contentId,
@@ -406,7 +455,9 @@ export default function LocalVideoPlayer({
   const audioRef = useRef<HTMLAudioElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const scrubbingRef = useRef(false)
+  const timelineTargetRef = useRef<number | null>(null)
   const lastProgressSaveAtRef = useRef(0)
+  const activityRecordedRef = useRef(false)
   // "Does the user want playback right now" — the intent, decoupled from the
   // <video> element's own paused state (which a hidden/throttled tab flips on its
   // own). useMediaSync keys off this so a browser-imposed video pause never
@@ -430,7 +481,23 @@ export default function LocalVideoPlayer({
   // Remux mode (see the header): containers browsers can't open, or a native <video>
   // that errored out and needs the ffmpeg pipeline as a fallback.
   const [nativeFailed, setNativeFailed] = useState(false)
-  const remuxMode = Boolean(relPath) && (nativeFailed || NON_NATIVE_FILE_RE.test(relPath || "") || Boolean(info?.remux))
+  // Flick TV app: the box's own player, when it can decode the file (native-video.ts).
+  // Decided per file from the box's decoders: the original plays natively, a video it
+  // can't decode in hardware is converted by the server (remux), anything else stays
+  // on the web path. A native failure falls back to the server too (nativeFailed).
+  const [deviceCaps] = useState(() => (typeof window === "undefined" ? null : nativeCaps()))
+  const playbackChoice =
+    deviceCaps && relPath && info && !info.error ? decidePlayback(relPath, info, deviceCaps) : null
+  const nativeMode = playbackChoice === "native" && !nativeFailed
+  // On the TV the choice needs the file's facts: don't start the web <video> meanwhile.
+  const awaitingChoice = Boolean(deviceCaps && relPath && !info)
+  const remuxMode =
+    Boolean(relPath) &&
+    !nativeMode &&
+    (nativeFailed || NON_NATIVE_FILE_RE.test(relPath || "") || Boolean(info?.remux) || playbackChoice === "server")
+  // One element carries picture and sound (no separate <audio> to keep in step).
+  const singleStream = remuxMode || nativeMode
+  const nativeRef = useRef<NativeVideo | null>(null)
   const remuxRef = useRef<RemuxStream | null>(null)
   const [streamError, setStreamError] = useState<string | null>(null)
   // True once the saved audio/subtitle choice has been read and applied — remux mode
@@ -442,6 +509,11 @@ export default function LocalVideoPlayer({
   const [currentTime, setCurrentTime] = useState(0)
   const [buffering, setBuffering] = useState(false)
   const [showPauseInfo, setShowPauseInfo] = useState(false)
+  // Until the first frame plays the player is starting, not paused: no "paused"
+  // card over a file that is still loading, and the spinner shows meanwhile.
+  const [started, setStarted] = useState(false)
+  const pauseInfoTimerRef = useRef<number | null>(null)
+  const [episodesOpen, setEpisodesOpen] = useState(false)
   const [volume, setVolume] = useState(1)
   const [muted, setMuted] = useState(false)
   const [rate, setRate] = useState(1)
@@ -456,6 +528,10 @@ export default function LocalVideoPlayer({
   const [showControls, setShowControls] = useState(true)
   const [hoverPreview, setHoverPreview] = useState<{ x: number; clampedX: number; time: number } | null>(null)
   const [hoverThumbSrc, setHoverThumbSrc] = useState<string | null>(null)
+  // Timeline arrow-key preview (see moveKeyScrub): the position it would seek to,
+  // and whether that seek is still pending.
+  const [keyScrub, setKeyScrub] = useState<{ target: number; pending: boolean; frames: (string | null)[] } | null>(null)
+  const keyScrubRef = useRef<{ target: number; heldSince: number; commitTimer: number; lingerTimer: number } | null>(null)
   const playingRef = useRef(false)
   const activityTimerRef = useRef<number | null>(null)
   // How the player is being driven. Touch changes what a tap on the picture means: it
@@ -512,7 +588,10 @@ export default function LocalVideoPlayer({
   useEffect(() => {
     if (!relPath) return
     let cancelled = false
-    fetch(`/api/local-video-info?path=${encodeURIComponent(relPath)}`)
+    // The TV app's player reads text subtitles along with the picture: no need for the
+    // server's background pass over the whole file (prewarm), which competes with
+    // playback for the disk.
+    fetch(`/api/local-video-info?path=${encodeURIComponent(relPath)}${deviceCaps ? "&prewarm=0" : ""}`)
       .then((res) => res.json())
       .then((data: VideoInfo) => {
         if (cancelled) return
@@ -534,7 +613,7 @@ export default function LocalVideoPlayer({
     return () => {
       cancelled = true
     }
-  }, [relPath])
+  }, [relPath, deviceCaps])
 
   const duration = info?.duration || videoRef.current?.duration || 0
 
@@ -578,6 +657,7 @@ export default function LocalVideoPlayer({
   const handleAudioPlayRejected = useCallback((error: unknown) => {
     // AbortError = the src was replaced mid-start (a track switch or seek reload):
     // expected, the new load starts its own play.
+    playerLog(`play rejected ${(error as DOMException | null)?.name}`)
     if ((error as DOMException | null)?.name !== "NotAllowedError") return
     intentPlayingRef.current = false
     videoRef.current?.pause()
@@ -682,7 +762,7 @@ export default function LocalVideoPlayer({
     return false
   }, [])
 
-  useMediaSync(videoRef, audioRef, audioOffsetRef, intentPlayingRef, !remuxMode, debugSync, handleAudioPlayRejected)
+  useMediaSync(videoRef, audioRef, audioOffsetRef, intentPlayingRef, !singleStream, debugSync, handleAudioPlayRejected)
 
   // Any real seek — scrub bar, chapter jump, anything that moves video.currentTime —
   // has to move the audio with it. This is a native listener on the video element
@@ -705,7 +785,7 @@ export default function LocalVideoPlayer({
   // further from where the audio currently is than ordinary drift ever gets.
   useEffect(() => {
     const video = videoRef.current
-    if (!video || remuxMode) return
+    if (!video || singleStream) return
     let debounceId: number | null = null
     const isRealSeek = () => {
       const audio = audioRef.current
@@ -750,7 +830,7 @@ export default function LocalVideoPlayer({
       video.removeEventListener("seeked", onSeeked)
       if (debounceId !== null) window.clearTimeout(debounceId)
     }
-  }, [reloadAudio, seekAudioWithinBuffer, remuxMode, playAudio])
+  }, [reloadAudio, seekAudioWithinBuffer, singleStream, playAudio])
 
   // Watchdog for the audio stream itself: after a large seek, or if the ffmpeg
   // transcode falls behind / dies partway through (the file lives on an external
@@ -773,7 +853,7 @@ export default function LocalVideoPlayer({
   useEffect(() => {
     const video = videoRef.current
     const audio = audioRef.current
-    if (!video || !audio || remuxMode) return
+    if (!video || !audio || singleStream) return
     let recoverTimer: number | null = null
     // Give the audio element a moment to settle after the tab becomes visible
     // before trusting any "not advancing" reading — the visibility transition
@@ -824,7 +904,7 @@ export default function LocalVideoPlayer({
       audio.removeEventListener("playing", onAudioPlaying)
       document.removeEventListener("visibilitychange", onVisibilityChange)
     }
-  }, [reloadAudio, remuxMode])
+  }, [reloadAudio, singleStream])
 
   // Persist the current audio / subtitle pick against this title (see media-prefs.ts):
   // stored under the file itself so it stays with this movie, and — for an episode —
@@ -857,13 +937,15 @@ export default function LocalVideoPlayer({
     const idx = Number(value)
     setSelectedAudio(idx)
     selectedAudioRef.current = idx
-    if (remuxMode) {
+    if (nativeMode) {
+      nativeRef.current?.selectAudio(idx)
+    } else if (remuxMode) {
       remuxRef.current?.setAudioTrack(idx)
     } else {
       reloadAudio(videoRef.current?.currentTime ?? 0, idx)
     }
     persistPrefs(idx, selectedSubtitleRef.current)
-  }, [reloadAudio, persistPrefs, remuxMode])
+  }, [reloadAudio, persistPrefs, remuxMode, nativeMode])
 
   const handleSubtitleChange = useCallback((value: string) => {
     const next = value === OFF_VALUE ? null : Number(value)
@@ -957,9 +1039,25 @@ export default function LocalVideoPlayer({
     : null
   const pgsCuesRef = usePgsSubtitles(pgsSubUrl)
 
-  const assSubUrl = isAssSubtitle && relPath && selectedSubtitleTrack
-    ? `/api/local-subtitle-raw/${encodeURIComponent(relPath)}?stream=${selectedSubtitleTrack.index}`
-    : null
+  // TV app, Matroska file, text track: the native player hands the lines over as it
+  // reads the file (native-subtitles.ts) — shown at once, like VLC, with no second read
+  // of the file by the server. Everything else is extracted by the server.
+  const nativeSubtitle: NativeSubtitleChoice | null =
+    nativeMode &&
+    relPath &&
+    /\.(mkv|webm)$/i.test(relPath) &&
+    isAssSubtitle &&
+    selectedSubtitleTrack &&
+    selectedSubtitleTrack.streamIndex !== undefined &&
+    nativeSubtitleCodec(selectedSubtitleTrack.codec)
+      ? { index: selectedSubtitleTrack.index, trackId: String(selectedSubtitleTrack.streamIndex + 1) }
+      : null
+  const nativeSubtitleKey = nativeSubtitle ? `${nativeSubtitle.index}:${nativeSubtitle.trackId}` : ""
+  const assSubUrl = nativeSubtitle
+    ? `${NATIVE_SUBTITLE_PREFIX}${nativeSubtitle.trackId}`
+    : isAssSubtitle && relPath && selectedSubtitleTrack
+      ? `/api/local-subtitle-raw/${encodeURIComponent(relPath)}?stream=${selectedSubtitleTrack.index}`
+      : null
   const fontUrls = useMemo(
     () => relPath
       ? (info?.fonts || []).map((f) => `/api/local-font/${encodeURIComponent(relPath)}?attachment=${f.index}&filename=${encodeURIComponent(f.filename)}`)
@@ -1008,12 +1106,57 @@ export default function LocalVideoPlayer({
   const showSkipEnding = Boolean(postCreditsScene) && Boolean(markers.ending) &&
     isWithin(markers.ending, currentTime) && currentTime < postCreditsScene!.start - 0.5
 
-  // One floating "skip" button; intro and ending never overlap.
-  const skipAction = showSkipIntro
+  // "Skip recap": same rules as the intro's, for the "previously on…" part.
+  const recap = markers.recap ?? null
+  const showSkipRecap = Boolean(recap) && isWithin(recap, currentTime) && currentTime < recap!.end - 0.5
+
+  // The same skip buttons for a position on the TV (VICIO Cast's remote).
+  const skipAt = (time: number) =>
+    recap && isWithin(recap, time) && time < recap.end - 0.5
+      ? { label: t("player.skipRecap"), to: recap.end }
+      : markers.opening && isWithin(markers.opening, time) && time < markers.opening.end - 0.5
+        ? { label: t("player.skipIntro"), to: markers.opening.end }
+        : postCreditsScene && markers.ending && isWithin(markers.ending, time) && time < postCreditsScene.start - 0.5
+          ? { label: t("player.skipEnding"), to: postCreditsScene.start }
+          : null
+
+  // One floating "skip" button; recap, intro and ending never overlap.
+  const skipAction = showSkipRecap
+    ? { label: t("player.skipRecap"), to: recap!.end }
+    : showSkipIntro
     ? { label: t("player.skipIntro"), to: markers.opening!.end }
     : showSkipEnding
       ? { label: t("player.skipEnding"), to: postCreditsScene!.start }
       : null
+
+  const skipActionRef = useRef(skipAction)
+  useEffect(() => {
+    skipActionRef.current = skipAction
+  })
+
+  // On the TV the skip button takes the focus (and the ring) as it shows up, so OK
+  // presses it whether the controls are up or not. Not while a menu, dialog or the
+  // episode list has the remote. When it goes while focused, the focus goes back to
+  // play/pause instead of being lost.
+  const skipButtonRef = useRef<HTMLButtonElement>(null)
+  const skipLabel = skipAction?.label ?? null
+  useEffect(() => {
+    if (!skipLabel || !isTV()) return
+    const button = skipButtonRef.current
+    if (!button) return
+    const busy = document.querySelector('[role="menu"][data-state="open"], [role="dialog"][data-state="open"], [role="listbox"][data-state="open"], [data-player-episode-sidebar][data-state="open"]')
+    if (!busy) focusElement(button)
+    return () => {
+      // By now the button may be out of the page already, the focus with it (body).
+      const active = document.activeElement
+      if (active !== button && active && active !== document.body) return
+      requestAnimationFrame(() => {
+        if (document.activeElement && document.activeElement !== document.body) return
+        const play = containerRef.current?.querySelector<HTMLElement>('[aria-label="Play/Pause"]')
+        if (play) focusElement(play)
+      })
+    }
+  }, [skipLabel])
 
   // ---- Next episode card ----
   // Where it shows and whether it counts down, from the most to the least reliable
@@ -1089,6 +1232,19 @@ export default function LocalVideoPlayer({
   const showNextCard = Boolean(nextEpisode) && insideEnding && !nextDismissed
   const countdownActive = showNextCard && Boolean(nextPlan?.autoplay)
 
+  // The next episode's file is read ahead (TV app): its layout and seek index,
+  // a few MB and no video, in the background over this episode's last minutes —
+  // a Blu-ray rip then starts without that wait. Once per next episode.
+  const nextUrl = nextEpisode?.trailerUrl ?? null
+  const prewarmedRef = useRef<string | null>(null)
+  const nearEnd = duration > 0 && (insideEnding || currentTime >= duration - NEXT_PREWARM_LEAD_S)
+  useEffect(() => {
+    if (!nativeMode || !nextUrl || !nearEnd || prewarmedRef.current === nextUrl) return
+    prewarmedRef.current = nextUrl
+    playerLog("prewarm next episode")
+    nativeRef.current?.prewarm(nextUrl)
+  }, [nativeMode, nextUrl, nearEnd])
+
   // Countdown in seconds of PLAYBACK: it only advances while the episode plays, so
   // pausing pauses it; leaving the ending (seeking back) or closing the card resets it.
   const [countdownElapsed, setCountdownElapsed] = useState(0)
@@ -1106,23 +1262,43 @@ export default function LocalVideoPlayer({
     setNextDismissed(true)
   }, [])
 
-  const playNextNow = useCallback(() => {
-    if (nextEpisode) onPlayNext?.(nextEpisode)
-  }, [nextEpisode, onPlayNext])
+  const completeCurrentPlayback = useCallback(() => {
+    const video = videoRef.current
+    // Finished HERE (the ending's start, the countdown, the end): saves that still
+    // come from past this point — credits rolling on, leaving — don't bring back a
+    // resume point (watch-progress.ts).
+    if (contentId) markWatched(contentId, video?.duration || duration, seriesId,
+      media?.episodeNumber != null ? { season: media.seasonNumber, episode: media.episodeNumber } : undefined,
+      video?.currentTime)
+  }, [contentId, duration, seriesId, media])
 
-  // Countdown finished → load and play the next episode.
+  // "Next episode" inside the ending (its card is up): this one is finished too —
+  // only its credits were left — like when the countdown or the end advances it.
+  // Earlier (the controls' skip button) it's just a skip.
+  const playNextNow = useCallback(() => {
+    if (!nextEpisode) return
+    if (insideEnding) completeCurrentPlayback()
+    onPlayNext?.(nextEpisode)
+  }, [nextEpisode, onPlayNext, completeCurrentPlayback, insideEnding])
+
+  // The episode also completes when its configured ending countdown advances it.
   useEffect(() => {
-    if (countdownActive && countdownRemaining <= 0 && nextEpisode) onPlayNext?.(nextEpisode)
-  }, [countdownActive, countdownRemaining, nextEpisode, onPlayNext])
+    if (countdownActive && countdownRemaining <= 0 && nextEpisode) {
+      completeCurrentPlayback()
+      onPlayNext?.(nextEpisode)
+    }
+  }, [countdownActive, countdownRemaining, nextEpisode, onPlayNext, completeCurrentPlayback])
 
   const handleVideoEnded = useCallback(() => {
     intentPlayingRef.current = false
-    if (contentId) clearWatchProgress(contentId)
+    setPlaying(false)
+    clearBuffering()
+    completeCurrentPlayback()
     // An ending shorter than the countdown: nothing is left to watch, so a running
     // countdown finishes now. Post-credits / no-autoplay episodes just stop here,
     // card up.
     if (countdownActive && nextEpisode) onPlayNext?.(nextEpisode)
-  }, [contentId, countdownActive, nextEpisode, onPlayNext])
+  }, [completeCurrentPlayback, clearBuffering, countdownActive, nextEpisode, onPlayNext])
 
   const nextEpisodeImage = nextEpisode
     ? backdropUrl(nextEpisode.backdropPath) || posterUrl(nextEpisode.posterPath)
@@ -1152,9 +1328,10 @@ export default function LocalVideoPlayer({
   const startPlayback = useCallback(() => {
     const video = videoRef.current
     if (!video) return
+    playerLog(`startPlayback single=${singleStream} paused=${video.paused}`)
     intentPlayingRef.current = true
     setAudioIssue((issue) => (issue === "blocked" ? null : issue))
-    if (remuxMode) {
+    if (singleStream) {
       // The <video> carries its own (unmuted) audio here — the same autoplay rule
       // applies to it, so a refusal is handled the same way.
       video.play().catch(handleAudioPlayRejected)
@@ -1219,13 +1396,14 @@ export default function LocalVideoPlayer({
     }
     // Never hold playback forever on a stream that won't report ready: start anyway.
     timeoutId = window.setTimeout(() => finish(true), START_SYNC_MAX_WAIT_MS)
-  }, [reloadAudio, remuxMode, fileHasNoAudio, playAudio, handleAudioPlayRejected, bothReadyToStart, clearBuffering])
+  }, [reloadAudio, singleStream, fileHasNoAudio, playAudio, handleAudioPlayRejected, bothReadyToStart, clearBuffering])
 
   useEffect(() => () => startGateRef.current?.cancel(), [])
 
   const togglePlay = useCallback(() => {
     const video = videoRef.current
     if (!video) return
+    playerLog(`togglePlay paused=${video.paused} gate=${Boolean(startGateRef.current)}`)
     if (startGateRef.current) {
       // Still waiting to start: a click means "never mind".
       intentPlayingRef.current = false
@@ -1240,13 +1418,10 @@ export default function LocalVideoPlayer({
     }
   }, [startPlayback])
 
-  // Autoplay on load — the click that got the user here (a movie's "Reproducir"
-  // button, from the hero or a hover card) is still within the browser's user
-  // activation window when this effect runs right after mount, so starting
-  // playback here doesn't get blocked as an unprompted autoplay. If there's a
-  // saved "Continue Watching" position for this exact content, seek to it
-  // first — setting currentTime before metadata has loaded is unreliable, so
-  // this waits for loadedmetadata when the browser hasn't reached it yet.
+  // Opening the player requests playback, including at a saved resume point.
+  // Wait for metadata before seeking, then let play() decide whether sound is
+  // allowed. The TV app permits playback without browser user activation;
+  // handleAudioPlayRejected handles browsers that actually refuse it.
   //
   // It also waits for `prefsResolved`: the audio track the viewer saved must be the
   // one loaded when sound starts. Starting on a default track and hopping to the
@@ -1256,26 +1431,27 @@ export default function LocalVideoPlayer({
   useEffect(() => {
     const video = videoRef.current
     if (!video || !prefsResolved || autoplayDoneRef.current) return
+    playerLog(`autoplay armed readyState=${video.readyState} native=${nativeMode}`)
     const resumeAndPlay = () => {
       if (autoplayDoneRef.current) return
       autoplayDoneRef.current = true
+      playerLog(`autoplay start native=${nativeMode} single=${singleStream} paused=${video.paused}`)
+      // The native player was opened playing; paused by now means the viewer paused
+      // it while it loaded (OK on the remote): that choice stands.
+      if (nativeMode && video.paused) return
       const saved = contentId ? getWatchProgress(contentId) : null
-      if (saved && saved.currentTime > 0) {
+      // Under a VICIO Cast session the title opens where the phone was, and waits
+      // for the session to start it (use-cast-receiver.ts).
+      const opening = castOpening(contentId, saved?.currentTime ?? 0)
+      if (opening.position > 0 && Math.abs(video.currentTime - opening.position) > 0.05) {
         try {
-          video.currentTime = saved.currentTime
-          setCurrentTime(saved.currentTime)
+          video.currentTime = opening.position
+          setCurrentTime(opening.position)
         } catch {
           // Ignore — playback just starts from 0 instead.
         }
       }
-      // Nobody has interacted with this page yet (a reload, a pasted link): the
-      // browser would refuse sound. Don't start a silent picture — show the play
-      // button and say why; that click starts picture and sound together.
-      const activation = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation
-      if (activation && !activation.hasBeenActive && !fileHasNoAudio) {
-        setAudioIssue("blocked")
-        return
-      }
+      if (!opening.autoplay) return
       startPlayback()
     }
     if (video.readyState >= 1) {
@@ -1299,19 +1475,101 @@ export default function LocalVideoPlayer({
   // Persist "Continue Watching" progress when leaving this episode/movie —
   // navigating back, switching episodes (this component remounts fully on
   // every switch via key={trailerUrl} in PlayerPage), or closing the tab.
-  useEffect(() => {
+  //
+  // A layout effect, declared before the native player's: on unmount React runs all
+  // layout-effect cleanups before any passive one, so as a plain effect this save ran
+  // after detach() had handed the element back to the browser (currentTime 0) — the
+  // spot saved on close was the last periodic one, seconds behind.
+  useLayoutEffect(() => {
     const saveNow = () => {
       const video = videoRef.current
       if (!video || !contentId) return
       saveWatchProgress(contentId, video.currentTime, video.duration || duration, seriesId, episodeRef)
     }
+    // The app going to the background (Home on the remote): no pagehide fires then,
+    // and the pause the native player makes on its own isn't saved as a viewer's
+    // pause — without this the exact spot was lost until the next periodic save.
+    const saveWhenHidden = () => {
+      if (document.visibilityState === "hidden") saveNow()
+    }
     window.addEventListener("beforeunload", saveNow)
+    // The app closing (Android WebView: pagehide is the reliable one there).
+    window.addEventListener("pagehide", saveNow)
+    document.addEventListener("visibilitychange", saveWhenHidden)
     return () => {
       window.removeEventListener("beforeunload", saveNow)
+      window.removeEventListener("pagehide", saveNow)
+      document.removeEventListener("visibilitychange", saveWhenHidden)
       saveNow()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [contentId, seriesId])
+
+  // ---- Native playback (Flick TV app) ----
+  // The <video> becomes the native player's stand-in as soon as the file's facts say
+  // so, and the file is opened once the saved audio track is known, at the resume
+  // point, so the player buffers from where playback will start. Nothing plays the
+  // element before that: autoplay waits for its "loadedmetadata", which only the
+  // native player fires.
+  //
+  // Declared AFTER the progress-saving effect on purpose, like the remux stream below:
+  // on unmount React runs cleanups in declaration order, and detach() hands the
+  // element back to the browser (currentTime 0), which would otherwise be what got
+  // saved.
+  const nativeSubtitleRef = useRef(nativeSubtitle)
+  useEffect(() => {
+    nativeSubtitleRef.current = nativeSubtitle
+  })
+  useLayoutEffect(() => {
+    const video = videoRef.current
+    if (!nativeMode || !video) return
+    const handle = attachNativeVideo(video)
+    if (!handle) {
+      setNativeFailed(true)
+      return
+    }
+    nativeRef.current = handle
+    return () => handle.detach()
+  }, [nativeMode])
+
+  useEffect(() => {
+    const handle = nativeRef.current
+    if (!nativeMode || !handle || !prefsResolved) return
+    const saved = contentId ? getWatchProgress(contentId) : null
+    const opening = castOpening(contentId, saved?.currentTime ?? 0)
+    // Opened playing: the native player has no autoplay restriction (no browser
+    // gesture rule applies to it), so it starts on its own the moment it can, instead
+    // of waiting for its metadata to reach the page and a play() to come back across
+    // the bridge. The autoplay effect above still runs on "loadedmetadata" (UI state,
+    // resume point already at `openedAt`); its play() is then a no-op.
+    handle.load(src, opening.position, selectedAudioRef.current, nativeSubtitleRef.current, opening.autoplay)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nativeMode, prefsResolved, src])
+
+  // The subtitle track the native player hands over (or none). It keeps the samples
+  // it has read ahead for every track, so a newly picked one shows at once.
+  const nativeSubtitleSentRef = useRef("")
+  useEffect(() => {
+    const handle = nativeRef.current
+    if (!nativeMode || !handle || !prefsResolved) return
+    if (nativeSubtitleSentRef.current === nativeSubtitleKey) return
+    nativeSubtitleSentRef.current = nativeSubtitleKey
+    handle.selectSubtitle(nativeSubtitleRef.current)
+  }, [nativeMode, prefsResolved, nativeSubtitleKey])
+
+  usePlaybackMetrics(videoRef, {
+    relPath,
+    mode: awaitingChoice ? null : nativeMode ? "native" : remuxMode ? "remux" : "web",
+    extra: () => {
+      const native = nativeMode ? nativeRef.current?.metrics() : null
+      return {
+        choice: playbackChoice,
+        video: info?.video ?? null,
+        bitRate: info?.bitRate ?? null,
+        ...(native ? { native, droppedFrames: native.droppedFrames } : {}),
+      }
+    },
+  })
 
   // Remux mode: attach the MediaSource stream once the track list (duration, container
   // start offset) and the saved audio choice are known, opening straight at the
@@ -1332,7 +1590,7 @@ export default function LocalVideoPlayer({
     remuxRef.current = stream
     setStreamError(null)
     const saved = contentId ? getWatchProgress(contentId) : null
-    stream.start(saved && saved.currentTime > 0 ? saved.currentTime : 0, selectedAudioRef.current)
+    stream.start(castOpening(contentId, saved?.currentTime ?? 0).position, selectedAudioRef.current)
     return () => {
       stream.destroy()
       remuxRef.current = null
@@ -1509,11 +1767,96 @@ export default function LocalVideoPlayer({
     setCurrentTime(clamped)
   }, [duration])
 
+  const previewTimelinePosition = useCallback((event: React.PointerEvent<HTMLInputElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect()
+    const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / Math.max(1, rect.width)))
+    const target = ratio * duration
+    timelineTargetRef.current = target
+    setCurrentTime(target)
+    return target
+  }, [duration])
+
   const skip = useCallback((delta: number) => {
     const video = videoRef.current
     if (!video) return
     seekTo(video.currentTime + delta)
   }, [seekTo])
+
+  // ---- Timeline arrow keys: preview over a frame carousel, then one seek ----
+  // The carousel frame for `seconds`: the preloaded one, else the server's
+  // (same grid as the preload, so it is usually already cached there).
+  const carouselFrame = useCallback((seconds: number) => {
+    if (!relPath || seconds < 0 || seconds > duration) return null
+    const interval = info?.thumbnailInterval || THUMBNAIL_BUCKET_FALLBACK_S
+    const bucket = Math.max(0, Math.round(seconds / interval) * interval)
+    return thumbCacheRef.current.get(bucket) ?? `${THUMBNAIL_API_PREFIX}${encodeURIComponent(relPath)}?t=${bucket}`
+  }, [relPath, duration, info?.thumbnailInterval])
+
+  // Shows the preview of `target`: the bar and the clock follow it (playback
+  // carries on underneath), with the carousel's frames around it.
+  const showKeyScrub = useCallback((target: number, pending: boolean) => {
+    const frames = Array.from({ length: KEY_SCRUB_SIDE_FRAMES * 2 + 1 }, (_, index) =>
+      carouselFrame(target + (index - KEY_SCRUB_SIDE_FRAMES) * SKIP_SECONDS)
+    )
+    setKeyScrub({ target, pending, frames })
+  }, [carouselFrame])
+
+  // Seeks to the previewed position (if one is pending) and keeps the carousel up
+  // a moment longer.
+  const commitKeyScrub = useCallback(() => {
+    const state = keyScrubRef.current
+    if (!state) return
+    window.clearTimeout(state.commitTimer)
+    window.clearTimeout(state.lingerTimer)
+    if (state.commitTimer) {
+      scrubbingRef.current = false
+      seekTo(state.target)
+      showKeyScrub(state.target, false)
+    }
+    const settled = { ...state, commitTimer: 0, lingerTimer: 0 }
+    settled.lingerTimer = window.setTimeout(() => {
+      if (keyScrubRef.current !== settled) return
+      keyScrubRef.current = null
+      setKeyScrub(null)
+    }, KEY_SCRUB_LINGER_MS)
+    keyScrubRef.current = settled
+  }, [seekTo, showKeyScrub])
+
+  const moveKeyScrub = useCallback((direction: 1 | -1, repeat: boolean) => {
+    const video = videoRef.current
+    if (!video || !(duration > 0)) return
+    const now = performance.now()
+    const previous = keyScrubRef.current
+    if (previous) {
+      window.clearTimeout(previous.commitTimer)
+      window.clearTimeout(previous.lingerTimer)
+    }
+    // A new run starts from where the video is (an earlier preview that already
+    // seeked, and only lingers, is replaced).
+    const running = previous?.commitTimer ? previous : null
+    const heldSince = running && repeat ? running.heldSince : now
+    let step = KEY_SCRUB_HOLD_STEPS[0][1]
+    for (const [after, value] of KEY_SCRUB_HOLD_STEPS) if ((now - heldSince) / 1000 >= after) step = value
+    const from = running ? running.target : video.currentTime
+    const target = Math.max(0, Math.min(duration - SCRUB_END_MARGIN_S, from + direction * step))
+    scrubbingRef.current = true
+    setCurrentTime(target)
+    showKeyScrub(target, true)
+    keyScrubRef.current = {
+      target,
+      heldSince,
+      commitTimer: window.setTimeout(commitKeyScrub, KEY_SCRUB_COMMIT_MS),
+      lingerTimer: 0,
+    }
+  }, [duration, commitKeyScrub, showKeyScrub])
+
+  // Never leave a preview's timers behind.
+  useEffect(() => () => {
+    const state = keyScrubRef.current
+    if (!state) return
+    window.clearTimeout(state.commitTimer)
+    window.clearTimeout(state.lingerTimer)
+  }, [])
 
   // Media Session — the same thing real streaming platforms register: it tells the OS
   // and the browser this tab is doing genuine, ongoing media playback (lock-screen/
@@ -1553,8 +1896,8 @@ export default function LocalVideoPlayer({
   // The element that actually makes sound: the <video> in remux mode, the separate
   // hidden <audio> otherwise (where the <video> stays muted as a silent clock).
   const soundElement = useCallback(
-    (): HTMLMediaElement | null => (remuxMode ? videoRef.current : audioRef.current),
-    [remuxMode]
+    (): HTMLMediaElement | null => (singleStream ? videoRef.current : audioRef.current),
+    [singleStream]
   )
 
   const toggleMute = useCallback(() => {
@@ -1582,6 +1925,137 @@ export default function LocalVideoPlayer({
     if (video) video.playbackRate = next // useMediaSync propagates this to the audio element
   }, [])
 
+  // ---- VICIO Cast: this player as the TV end of a session (use-cast-receiver.ts) ----
+  // The session drives the player through the same controls the remote uses.
+  const castSilencedRef = useRef(false)
+  const castControlsRef = useRef<CastPlayerControls>(null as unknown as CastPlayerControls)
+  castControlsRef.current = {
+    contentId,
+    media: () =>
+      relPath
+        ? {
+            path: relPath,
+            watchPath: window.location.pathname,
+            contentId,
+            seriesId,
+            title,
+            season: media?.seasonNumber || undefined,
+            episode: media?.episodeNumber || undefined,
+            duration: duration || undefined,
+          }
+        : null,
+    video: () => videoRef.current,
+    play: startPlayback,
+    pause: () => {
+      intentPlayingRef.current = false
+      videoRef.current?.pause()
+    },
+    seek: seekTo,
+    setAudio: (index) => handleAudioChange(String(index)),
+    setSubtitle: (index) => handleSubtitleChange(index === null ? OFF_VALUE : String(index)),
+    setRate: (next) => handleRateChange(String(next)),
+    silence: (on) => {
+      if (castSilencedRef.current === on) return
+      castSilencedRef.current = on
+      const sound = soundElement()
+      if (sound) sound.muted = on || muted
+    },
+    audioIndex: () => selectedAudioRef.current,
+    subtitle: () => selectedSubtitleRef.current,
+    duration: () => duration,
+  }
+  // The element that makes sound can change mid-session (native ↔ web fallback):
+  // a cast with the sound on the phone keeps the new one silent too.
+  useEffect(() => {
+    const sound = soundElement()
+    if (castSilencedRef.current && sound) sound.muted = true
+  }, [soundElement, nativeMode, remuxMode])
+  useCastReceiver(castControlsRef)
+
+  // ---- VICIO Cast: this player as the PHONE end (src/lib/cast/sender.ts) ----
+  // While casting, the picture is on the TV and this player only shows the remote
+  // panel; when casting stops, it picks up where the TV was.
+  const narrowScreen = useSyncExternalStore(subscribeNarrow, () => window.matchMedia(NARROW_QUERY).matches, () => false)
+  // A phone in portrait: the cast sheet and remote cover the whole screen, so they go
+  // on the page itself — inside the player they'd sit under the page's episode list.
+  // On a phone (portrait or landscape) outside fullscreen, the cast sheet and remote
+  // cover the whole screen, so they go on the page itself — inside the player they'd
+  // sit under the page's episode list. In fullscreen the player is the whole screen.
+  const touchScreen = useSyncExternalStore(subscribeNarrow, () => window.matchMedia(TOUCH_QUERY).matches, () => false)
+  // Minimized: the remote shrinks back over the picture, so the page under it (the
+  // episode list, the rest of the app) can be browsed while the TV plays.
+  const [castMinimized, setCastMinimized] = useState(false)
+  const castOnScreen = (narrowScreen || touchScreen) && !fullscreen && !castMinimized
+  // Minimized on a phone: the remote is a bar at the bottom of the screen and the
+  // picture's place folds away, so the page (the episode list) comes right up.
+  const castOverlayIn = (node: React.ReactNode) =>
+    castOnScreen || castCollapsed ? createPortal(node, document.body) : node
+  const castState = useCast()
+  const castSession = castState.session
+  const castCollapsed = Boolean(castSession) && castMinimized && (narrowScreen || touchScreen) && !fullscreen
+  const [castPickerOpen, setCastPickerOpen] = useState(false)
+  useEffect(() => {
+    if (!castSession) return
+    setCastPickerOpen(false)
+    intentPlayingRef.current = false
+    videoRef.current?.pause()
+  }, [castSession])
+
+  // Another title opened on the phone while casting (an episode from the list, a
+  // movie from the catalogue): it goes to the TV, from where it was left off.
+  const castSessionRef = useRef(castSession)
+  castSessionRef.current = castSession
+  useEffect(() => {
+    const session = castSessionRef.current
+    if (!session || !contentId || !session.contentId || session.contentId === contentId) return
+    const castMedia = castControlsRef.current.media()
+    if (!castMedia) return
+    const resume = getWatchProgress(contentId)?.currentTime ?? 0
+    playerLog(`cast: load ${contentId} at ${resume.toFixed(1)}`)
+    cast.command("load", { ...castMedia, position: resume })
+  }, [contentId])
+
+  // The TV moved on by itself (next episode): this page follows it.
+  const lastCastContent = useRef(castSession?.contentId)
+  useEffect(() => {
+    const previous = lastCastContent.current
+    const next = castSession?.contentId
+    lastCastContent.current = next
+    if (!previous || !next || previous === next || next === contentId) return
+    const target = castSession?.media?.watchPath
+    if (!target || target === window.location.pathname) return
+    window.history.pushState(null, "", target)
+    window.dispatchEvent(new PopStateEvent("popstate"))
+  }, [castSession?.contentId, castSession?.media?.watchPath, contentId])
+  useEffect(
+    () =>
+      onCastHandBack((handBack) => {
+        if (handBack.contentId && handBack.contentId !== contentId) return
+        const controls = castControlsRef.current
+        if (handBack.audioIndex !== controls.audioIndex()) controls.setAudio(handBack.audioIndex)
+        if (handBack.subtitle !== controls.subtitle()) controls.setSubtitle(handBack.subtitle)
+        controls.seek(handBack.position)
+        if (handBack.playing) startPlayback()
+      }),
+    [contentId, startPlayback]
+  )
+  const startCast = useCallback((tvId: string, mode: "phone" | "tv") => {
+    const controls = castControlsRef.current
+    const video = videoRef.current
+    const castMedia = controls.media()
+    if (!video || !castMedia) return
+    cast.start({
+      tvId,
+      mode,
+      media: castMedia,
+      position: video.currentTime,
+      playing: intentPlayingRef.current || !video.paused,
+      rate: video.playbackRate || 1,
+      audioIndex: controls.audioIndex(),
+      subtitle: controls.subtitle(),
+    })
+  }, [])
+
   // Fullscreen is always the player CONTAINER, never the <video>: the subtitle canvas,
   // the "Skip intro" button and the next-episode card are siblings of the video, and
   // anything that fullscreens the bare video element (iOS's native player) leaves
@@ -1601,8 +2075,10 @@ export default function LocalVideoPlayer({
   // The iPhone-style "pseudo" fullscreen is this component's own state, so it's
   // mirrored on the host too: the next episode's player picks it up from there.
   const pseudoWasOnRef = useRef(false)
+  // The TV app always plays full screen, like the streaming apps (Back leaves the
+  // player: tv.ts).
   useEffect(() => {
-    if (fullscreenTarget()?.dataset.pseudoFullscreen === "1") setPseudoFullscreen(true)
+    if (isTV() || fullscreenTarget()?.dataset.pseudoFullscreen === "1") setPseudoFullscreen(true)
   }, [fullscreenTarget])
   useEffect(() => {
     const host = fullscreenTarget()
@@ -1618,6 +2094,12 @@ export default function LocalVideoPlayer({
     const container = fullscreenTarget() as FullscreenCapable | null
     if (!container) return
     const doc = document as FullscreenDocument
+    // The native video is drawn under the page: real fullscreen would hand the page to
+    // a separate Android view on top of it. The page's own fullscreen keeps it visible.
+    if (nativeMode) {
+      setPseudoFullscreen((on) => !on)
+      return
+    }
     if (pseudoFullscreen) {
       setPseudoFullscreen(false)
       return
@@ -1643,7 +2125,7 @@ export default function LocalVideoPlayer({
         orientation?.lock?.("landscape").catch(() => {})
       })
       .catch(() => setPseudoFullscreen(true))
-  }, [pseudoFullscreen, fullscreenTarget])
+  }, [pseudoFullscreen, fullscreenTarget, nativeMode])
 
   useEffect(() => {
     const doc = document as FullscreenDocument
@@ -1664,7 +2146,7 @@ export default function LocalVideoPlayer({
   useEffect(() => {
     if (!pseudoFullscreen) return
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setPseudoFullscreen(false)
+      if (event.key === "Escape" && !isTV()) setPseudoFullscreen(false)
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
@@ -1694,6 +2176,14 @@ export default function LocalVideoPlayer({
 
   const registerActivity = useCallback(() => {
     setShowControls(true)
+    setShowPauseInfo(false)
+    if (pauseInfoTimerRef.current !== null) {
+      window.clearTimeout(pauseInfoTimerRef.current)
+      pauseInfoTimerRef.current = window.setTimeout(() => {
+        setShowPauseInfo(true)
+        setShowControls(false)
+      }, PAUSE_INFO_DELAY_MS)
+    }
     if (activityTimerRef.current !== null) window.clearTimeout(activityTimerRef.current)
     activityTimerRef.current = window.setTimeout(() => {
       if (playingRef.current) setShowControls(false)
@@ -1711,6 +2201,26 @@ export default function LocalVideoPlayer({
     activityTimerRef.current = null
     setShowControls(false)
   }, [])
+
+  const handleEpisodesOpenChange = useCallback((open: boolean) => {
+    setEpisodesOpen(open)
+    registerActivity()
+  }, [registerActivity])
+
+  const restartPlayback = useCallback(() => {
+    if (!videoRef.current) return
+    startGateRef.current?.cancel()
+    // Back to 0, still this series' latest activity (the history of it is kept).
+    if (contentId) recordPlaybackActivity(contentId, 0, videoRef.current.duration || duration, seriesId, episodeRef, { reset: true })
+    lastProgressSaveAtRef.current = Date.now()
+    setNextDismissed(false)
+    seekTo(0)
+    startPlayback()
+    registerActivity()
+    // episodeRef is rebuilt each render from `media`, which can't change under this
+    // mount (see its comment).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [contentId, duration, seriesId, seekTo, startPlayback, registerActivity])
 
   const setInputMode = useCallback((touch: boolean) => {
     touchUIRef.current = touch
@@ -1795,9 +2305,9 @@ export default function LocalVideoPlayer({
     } else {
       scrubGuardRef.current = false
     }
-    if (!remuxMode && audioInitializedRef.current) reloadAudio(state.position, selectedAudioRef.current)
+    if (!singleStream && audioInitializedRef.current) reloadAudio(state.position, selectedAudioRef.current)
     if (state.wasPlaying) startPlayback()
-  }, [remuxMode, reloadAudio, startPlayback])
+  }, [singleStream, reloadAudio, startPlayback])
 
   const handlePointerMove = useCallback((event: React.PointerEvent) => {
     const hold = holdRef.current
@@ -1874,19 +2384,17 @@ export default function LocalVideoPlayer({
   // PAUSE_INFO_DELAY_MS, fade in a card with the episode/movie details over the
   // frozen frame. Any resume hides it immediately.
   useEffect(() => {
-    if (playing || buffering || scrubbing) {
-      setShowPauseInfo(false)
-      return
-    }
-    const id = window.setTimeout(() => {
+    setShowPauseInfo(false)
+    if (!started || playing || buffering || scrubbing || showNextCard || episodesOpen || !media) return
+    pauseInfoTimerRef.current = window.setTimeout(() => {
       setShowPauseInfo(true)
-      // On touch, controls stay up while paused (nothing hides them but a tap), so the
-      // card would land on top of them: it takes their place instead, and a tap on it
-      // brings them back.
-      if (touchUIRef.current) hideControls()
+      hideControls()
     }, PAUSE_INFO_DELAY_MS)
-    return () => window.clearTimeout(id)
-  }, [playing, buffering, scrubbing, hideControls])
+    return () => {
+      if (pauseInfoTimerRef.current !== null) window.clearTimeout(pauseInfoTimerRef.current)
+      pauseInfoTimerRef.current = null
+    }
+  }, [started, playing, buffering, scrubbing, showNextCard, episodesOpen, media, hideControls])
 
   // ---- "You're watching" card ----
   // As an episode starts playing, a small card top-left says which one it is, then
@@ -1894,19 +2402,26 @@ export default function LocalVideoPlayer({
   // fullscreen, where nothing else on screen says so). Once per episode.
   const [nowPlayingPhase, setNowPlayingPhase] = useState<"hidden" | "visible" | "fading">("hidden")
   const nowPlayingShownRef = useRef(false)
+  const nowPlayingFadeTimerRef = useRef<number | undefined>(undefined)
   useEffect(() => {
     if (!playing || nowPlayingShownRef.current || !media?.episodeNumber) return
     nowPlayingShownRef.current = true
     setNowPlayingPhase("visible")
-    const fade = window.setTimeout(() => setNowPlayingPhase("fading"), NOW_PLAYING_VISIBLE_MS)
-    const hide = window.setTimeout(() => setNowPlayingPhase("hidden"), NOW_PLAYING_VISIBLE_MS + NOW_PLAYING_FADE_MS)
-    return () => {
-      window.clearTimeout(fade)
-      window.clearTimeout(hide)
-    }
+    // Not cleared when `playing` changes: a pause or a buffering stall during
+    // these seconds used to cancel it, and the card stayed up.
+    nowPlayingFadeTimerRef.current = window.setTimeout(() => setNowPlayingPhase("fading"), NOW_PLAYING_VISIBLE_MS)
     // Only the first start counts; the timers must not restart on a pause.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playing])
+  useEffect(() => () => window.clearTimeout(nowPlayingFadeTimerRef.current), [])
+  // The fade-out ends the card (onTransitionEnd below). A timer of exactly its
+  // length cut it halfway on the TV box, where the transition starts a few frames
+  // after the state changes; this one only backs it up.
+  useEffect(() => {
+    if (nowPlayingPhase !== "fading") return
+    const hide = window.setTimeout(() => setNowPlayingPhase("hidden"), NOW_PLAYING_FADE_MS + 500)
+    return () => window.clearTimeout(hide)
+  }, [nowPlayingPhase])
 
   const audioOptions = info?.audioTracks || []
   const trackListStyle = {
@@ -1919,10 +2434,85 @@ export default function LocalVideoPlayer({
   )
   const portalContainer = fullscreen ? containerRef.current : undefined
   const progressPct = duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0
-  // With a mouse, a paused player always shows its controls. On touch they follow
-  // taps instead, paused or not — tapping the picture hides them (handleSurfaceTap).
-  const chromeVisible = showControls || buffering || (!playing && !touchUI)
-  const showPauseCard = showPauseInfo && Boolean(media) && !(touchUI && chromeVisible)
+  const showPauseCard = showPauseInfo && Boolean(media) && !episodesOpen
+  // The idle pause card replaces the controls for every input type. Activity
+  // dismisses it and starts a fresh idle timer, even while playback stays paused.
+  const chromeVisible = !showPauseCard && (showControls || buffering || episodesOpen || (!playing && !touchUI))
+  const chromeVisibleRef = useRef(chromeVisible)
+  useEffect(() => {
+    chromeVisibleRef.current = chromeVisible
+  }, [chromeVisible])
+
+  // Remote control (Flick TV app). With the controls hidden: OK pauses or
+  // resumes, left/right skip, up/down bring the controls up on the play
+  // button. With them showing, the arrows move between the controls (the TV
+  // focus layer) and any key keeps them up. Media keys work either way.
+  useEffect(() => {
+    if (!isTV()) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return
+      // Menus and dialogs own their keys, including the remote's OK and Back.
+      if (document.querySelector('[role="menu"][data-state="open"], [role="dialog"][data-state="open"], [role="listbox"][data-state="open"], [data-player-episode-sidebar][data-state="open"]')) return
+      const handled = () => {
+        event.preventDefault()
+        event.stopPropagation()
+      }
+      switch (event.key) {
+        case "MediaPlayPause":
+        case "MediaPlay":
+        case "MediaPause":
+          togglePlay()
+          registerActivity()
+          return handled()
+        case "MediaFastForward":
+          skip(SKIP_SECONDS)
+          registerActivity()
+          return handled()
+        case "MediaRewind":
+          skip(-SKIP_SECONDS)
+          registerActivity()
+          return handled()
+      }
+      if (showPauseCard && event.key.startsWith("Arrow")) {
+        registerActivity()
+        requestAnimationFrame(() => {
+          const play = containerRef.current?.querySelector<HTMLElement>('[aria-label="Play/Pause"]')
+          if (play) focusElement(play)
+        })
+        return handled()
+      }
+      if (chromeVisibleRef.current) {
+        registerActivity()
+        return
+      }
+      switch (event.key) {
+        case "Enter": {
+          // A "skip" button on screen takes OK, as on TV streaming apps.
+          const skip = skipActionRef.current
+          if (skip) seekTo(skip.to)
+          else togglePlay()
+          registerActivity()
+          return handled()
+        }
+        case "ArrowLeft":
+        case "ArrowRight":
+          skip(event.key === "ArrowLeft" ? -SKIP_SECONDS : SKIP_SECONDS)
+          registerActivity()
+          return handled()
+        case "ArrowUp":
+        case "ArrowDown": {
+          registerActivity()
+          requestAnimationFrame(() => {
+            const play = containerRef.current?.querySelector<HTMLElement>('[aria-label="Play/Pause"]')
+            if (play) focusElement(play)
+          })
+          return handled()
+        }
+      }
+    }
+    window.addEventListener("keydown", onKey, true)
+    return () => window.removeEventListener("keydown", onKey, true)
+  }, [registerActivity, skip, togglePlay, showPauseCard, seekTo])
   const compact = playerSize.width > 0 &&
     (playerSize.width < COMPACT_MAX_WIDTH || playerSize.height < COMPACT_MAX_HEIGHT)
   const tiny = compact && playerSize.height < TINY_MAX_HEIGHT
@@ -1990,15 +2580,20 @@ export default function LocalVideoPlayer({
   return (
     <div
       ref={containerRef}
+      data-player-root
       className={cn(
         "group relative h-full w-full overflow-hidden bg-black",
         pseudoFullscreen && "!fixed inset-0 z-[100] h-[100dvh] w-screen",
+        // Casting, minimized: the picture's place folds to a strip (PlayerPage); the
+        // phone's own player stays mounted but out of sight.
+        castCollapsed && "pointer-events-none opacity-0",
         playing && !showControls && "cursor-none",
         // A long press is a scrub here, not the browser's own long-press (text
         // selection, the iOS callout, the save-video menu).
         "select-none [-webkit-touch-callout:none]"
       )}
       data-pseudo-fullscreen={pseudoFullscreen || undefined}
+      data-cast-collapsed={castCollapsed || undefined}
       onPointerMove={handlePointerMove}
       onPointerDown={handlePointerDown}
       onPointerUp={handlePointerEnd}
@@ -2007,16 +2602,38 @@ export default function LocalVideoPlayer({
         if (touchUIRef.current) event.preventDefault()
       }}
     >
+      {(castSession || castPickerOpen) && castOverlayIn(
+        // The cast overlays are the player's own controls while open: the
+        // container's tap/hold gestures (play/pause, scrub) stay out of them.
+        <div onPointerDown={(event) => event.stopPropagation()} onPointerUp={(event) => event.stopPropagation()} onPointerMove={(event) => event.stopPropagation()}>
+          {castSession && (
+            <CastSessionPanel
+              session={castSession}
+              audioOptions={audioOptions.map((track, idx) => ({ index: track.index, label: audioLabels[idx] }))}
+              subtitleOptions={subtitleOptions.map((track, idx) => ({ index: track.index, label: subtitleLabels[idx] }))}
+              screen={castOnScreen}
+              fullscreen={fullscreen}
+              onToggleFullscreen={isTV() ? undefined : toggleFullscreen}
+              minimized={castCollapsed}
+              skip={castSession.contentId === contentId ? skipAt(castSession.position) : null}
+              onPrevious={previousEpisode && onPlayNext ? () => onPlayNext(previousEpisode) : undefined}
+              onNext={nextEpisode && onPlayNext ? () => onPlayNext(nextEpisode) : undefined}
+              onMinimize={touchScreen || narrowScreen ? () => setCastMinimized((value) => !value) : undefined}
+            />
+          )}
+          {castPickerOpen && !castSession && <CastPicker screen={castOnScreen} onClose={() => setCastPickerOpen(false)} onStart={startCast} />}
+        </div>
+      )}
       <video
         ref={videoRef}
         // In remux mode RemuxStream owns the source (a MediaSource object URL); React
         // must not put the raw file URL back.
-        src={remuxMode ? undefined : src}
+        src={remuxMode || nativeMode || awaitingChoice ? undefined : src}
         title={title}
         className="h-full w-full"
         // Native mode: silent clock, sound comes from the separate <audio>. Remux
         // mode: this element plays the sound itself.
-        muted={!remuxMode}
+        muted={!singleStream}
         // Buffer ahead even while paused, so playback can start (picture and sound
         // together, see startPlayback) as soon as the audio is ready too.
         preload="auto"
@@ -2030,7 +2647,7 @@ export default function LocalVideoPlayer({
           if (!remuxMode && event.currentTarget.error) setNativeFailed(true)
         }}
         onVolumeChange={(event) => {
-          if (!remuxMode) return
+          if (!singleStream) return
           setVolume(event.currentTarget.volume)
           setMuted(event.currentTarget.muted)
         }}
@@ -2049,17 +2666,40 @@ export default function LocalVideoPlayer({
           }
         }}
         onWaiting={handleVideoWaiting}
-        onPlaying={clearBuffering}
+        onPlaying={(event) => {
+          setStarted(true)
+          clearBuffering()
+          // The first frame playing: this title is now the latest activity (its
+          // series opens here — see recordPlaybackActivity). Once per open.
+          if (contentId && !activityRecordedRef.current) {
+            activityRecordedRef.current = true
+            const video = event.currentTarget
+            recordPlaybackActivity(contentId, video.currentTime, video.duration || duration, seriesId, episodeRef)
+          }
+        }}
         onCanPlay={clearBuffering}
         onEnded={handleVideoEnded}
         onTimeUpdate={(event) => {
           if (scrubbingRef.current) return
+          // Read now: React clears currentTarget once the handler returns, and the
+          // state updater below runs later.
           const time = event.currentTarget.currentTime
-          setCurrentTime(time)
+          const end = event.currentTarget.duration || Infinity
+          // timeupdate comes ~4x a second and each one re-rendered the whole player
+          // (heavy on the TV box, and it stole frames from the controls' and
+          // sidebar's animations). What it shows only changes once a second: the
+          // clock is in whole seconds, the bar moves well under a pixel. Jumps
+          // (seeks) and the last second still land at once.
+          setCurrentTime((previous) =>
+            Math.floor(previous) === Math.floor(time) && Math.abs(previous - time) < 1 &&
+              time < end - 1
+              ? previous
+              : time
+          )
           const now = Date.now()
           if (contentId && now - lastProgressSaveAtRef.current > PROGRESS_SAVE_INTERVAL_MS) {
             lastProgressSaveAtRef.current = now
-            saveWatchProgress(contentId, time, event.currentTarget.duration || duration, seriesId, episodeRef)
+            saveWatchProgress(contentId, time, Number.isFinite(end) ? end : duration, seriesId, episodeRef)
           }
         }}
       />
@@ -2156,7 +2796,7 @@ export default function LocalVideoPlayer({
         </div>
       )}
 
-      {buffering && !streamError && !scrubbing && (
+      {(buffering || (!started && !audioIssue)) && !streamError && !scrubbing && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
           <div className="flex size-16 items-center justify-center rounded-full bg-black/40 backdrop-blur-sm">
             <Spinner className="size-7 text-white" />
@@ -2172,10 +2812,10 @@ export default function LocalVideoPlayer({
           back so the card reads as the foreground, plus a ramp over the text column
           that takes it most of the way to black. The picture stays readable on the
           right, but it is clearly the background — the copy wins. Clicking anywhere on
-          it resumes. Sits above the video but below the transport cluster and control
-          bar (DOM order), so the play button and controls stay usable on top. */}
+          it resumes. The controls return as soon as the viewer interacts. */}
       {showPauseCard && media && (
         <div
+          data-player-pause-card
           className="absolute inset-0 cursor-pointer animate-fade-in"
           data-player-surface
           onClick={() => handleSurfaceTap()}
@@ -2183,10 +2823,8 @@ export default function LocalVideoPlayer({
           {compact ? (
             /* Phone layout — its own design, not the desktop card scaled down. On a
                small screen the picture is the point, so the dim is light and the
-               copy sits along the bottom edge (thumb reach, clear of the back button),
-               on a ramp rising from it. One explicit "Resume" action, because on
-               touch a tap on the picture shows the controls instead of resuming, and
-               a progress line with the time left instead of a wall of metadata. */
+               copy sits along the bottom edge, on a ramp rising from it. A tap on
+               the picture restores the controls; only the time left stays here. */
             <>
               <div className="absolute inset-0 bg-black/35" />
               <div className="absolute inset-x-0 bottom-0 h-[85%] bg-gradient-to-t from-black/95 via-black/70 to-transparent" />
@@ -2210,16 +2848,6 @@ export default function LocalVideoPlayer({
                       </p>
                     )}
                   </div>
-                  <button
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      startPlayback()
-                    }}
-                    className="animate-fade-up stagger-2 flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-white pl-3 pr-4 text-sm font-semibold text-black shadow-[0_8px_24px_rgba(0,0,0,0.45)] transition-transform active:scale-95"
-                  >
-                    <Play className="size-4" fill="currentColor" />
-                    {t("player.resume")}
-                  </button>
                 </div>
 
                 {pauseSynopsis && !tiny && (
@@ -2230,9 +2858,6 @@ export default function LocalVideoPlayer({
 
                 {duration > 0 && (
                   <div className="animate-fade-up stagger-3 mt-3 flex items-center gap-3">
-                    <div className="h-1 flex-1 overflow-hidden rounded-full bg-white/15">
-                      <div className="h-full rounded-full bg-white/90" style={{ width: `${progressPct}%` }} />
-                    </div>
                     <span className="shrink-0 text-[11px] tabular-nums text-white/60">
                       {t("player.timeLeft", { minutes: Math.max(1, Math.ceil((duration - currentTime) / 60)) })}
                     </span>
@@ -2305,9 +2930,16 @@ export default function LocalVideoPlayer({
       {nowPlayingPhase !== "hidden" && media && !showPauseCard && (
         <div
           className={cn(
-            "pointer-events-none absolute inset-x-0 top-0 z-30 transition-[opacity,transform] duration-500 ease-(--ease-accel)",
+            // translate-y-* is the `translate` property (Tailwind v4): it has to be
+            // in the transition, or the drift jumped instead of gliding. The layer
+            // is kept ready so the TV box doesn't build it as the fade starts.
+            "pointer-events-none absolute inset-x-0 top-0 z-30 transition-[opacity,translate] duration-500 ease-(--ease-accel) will-change-[opacity,translate]",
             nowPlayingPhase === "visible" ? "translate-y-0 opacity-100" : "-translate-y-1.5 opacity-0"
           )}
+          onTransitionEnd={(event) => {
+            if (event.target === event.currentTarget && event.propertyName === "opacity" && nowPlayingPhase === "fading")
+              setNowPlayingPhase("hidden")
+          }}
         >
           <div
             aria-hidden
@@ -2373,10 +3005,13 @@ export default function LocalVideoPlayer({
       )}
 
       {/* Center transport cluster — big play button when paused, skip/play/skip when playing+idle-visible */}
-      {!buffering && chromeVisible && (
         <div
+          data-player-transport
+          data-state={!buffering && chromeVisible ? "open" : "closed"}
+          aria-hidden={buffering || !chromeVisible}
+          inert={buffering || !chromeVisible}
           className={cn(
-            "pointer-events-none absolute inset-0 flex items-center justify-center transition-opacity duration-300",
+            "player-transport pointer-events-none absolute inset-0 flex items-center justify-center",
             compact ? "gap-7" : "gap-6 sm:gap-10",
             !playing && "bg-black/10"
           )}
@@ -2385,7 +3020,7 @@ export default function LocalVideoPlayer({
             onClick={() => skip(-SKIP_SECONDS)}
             aria-label={`-${SKIP_SECONDS}s`}
             className={cn(
-              "group/skip pointer-events-auto flex cursor-pointer items-center justify-center rounded-full bg-white/10 text-white/90 shadow-[0_8px_24px_rgba(0,0,0,0.4)] ring-1 ring-white/15 backdrop-blur-md transition-all hover:scale-105 hover:bg-white/20 hover:text-white active:scale-95",
+              "group/skip pointer-events-auto flex cursor-pointer items-center justify-center rounded-full bg-white/10 text-white/90 shadow-[0_8px_24px_rgba(0,0,0,0.4)] ring-1 ring-white/15 backdrop-blur-md transition-[transform,background-color,color] hover:scale-105 hover:bg-white/20 hover:text-white active:scale-95",
               compact ? "size-10" : "size-11 sm:size-12"
             )}
           >
@@ -2396,7 +3031,7 @@ export default function LocalVideoPlayer({
             onClick={togglePlay}
             aria-label="Play/Pause"
             className={cn(
-              "pointer-events-auto flex cursor-pointer items-center justify-center rounded-full bg-white/10 text-white shadow-[0_12px_36px_rgba(0,0,0,0.45)] ring-1 ring-white/15 backdrop-blur-md transition-all hover:scale-105 hover:bg-white/20 active:scale-95",
+              "pointer-events-auto flex cursor-pointer items-center justify-center rounded-full bg-white/10 text-white shadow-[0_12px_36px_rgba(0,0,0,0.45)] ring-1 ring-white/15 backdrop-blur-md transition-[transform,background-color,color] hover:scale-105 hover:bg-white/20 active:scale-95",
               compact ? "size-14" : "size-16 sm:size-20"
             )}
           >
@@ -2411,29 +3046,33 @@ export default function LocalVideoPlayer({
             onClick={() => skip(SKIP_SECONDS)}
             aria-label={`+${SKIP_SECONDS}s`}
             className={cn(
-              "group/skip pointer-events-auto flex cursor-pointer items-center justify-center rounded-full bg-white/10 text-white/90 shadow-[0_8px_24px_rgba(0,0,0,0.4)] ring-1 ring-white/15 backdrop-blur-md transition-all hover:scale-105 hover:bg-white/20 hover:text-white active:scale-95",
+              "group/skip pointer-events-auto flex cursor-pointer items-center justify-center rounded-full bg-white/10 text-white/90 shadow-[0_8px_24px_rgba(0,0,0,0.4)] ring-1 ring-white/15 backdrop-blur-md transition-[transform,background-color,color] hover:scale-105 hover:bg-white/20 hover:text-white active:scale-95",
               compact ? "size-10" : "size-11 sm:size-12"
             )}
           >
             <SkipIcon direction="forward" seconds={SKIP_SECONDS} className="size-5" />
           </button>
         </div>
-      )}
 
       {/* Bottom control bar */}
       <div
+        data-player-controls
+        data-state={chromeVisible ? "open" : "closed"}
+        aria-hidden={!chromeVisible}
+        inert={!chromeVisible}
         className={cn(
-          "absolute inset-x-0 bottom-0 flex flex-col gap-1.5 bg-gradient-to-t from-black/90 via-black/50 to-transparent px-3 pb-3 pt-12 transition-opacity duration-300 sm:px-5 sm:pb-4",
+          "player-controls absolute inset-x-0 bottom-0 flex flex-col gap-1.5 bg-gradient-to-t from-black/90 via-black/50 to-transparent px-3 pb-3 pt-12 sm:px-5 sm:pb-4",
           // The gradient itself never takes a tap or click — on a short player it
           // reaches up over the center play button. Only the bar's rows do; anything
           // else falls through to the picture below.
           "pointer-events-none",
-          chromeVisible ? "opacity-100 [&>*]:pointer-events-auto" : "opacity-0"
+          chromeVisible && "[&>*]:pointer-events-auto"
         )}
       >
         {/* Seek bar — thin track that grows on hover, with a fill, a draggable thumb, and a hover thumbnail+time preview */}
         <div
-          className="group/seek relative -mx-1 flex h-4 items-center px-1"
+          data-player-timeline
+          className="group/seek relative -mx-1 flex h-6 items-center rounded-md px-1"
           onMouseMove={(event) => {
             const rect = event.currentTarget.getBoundingClientRect()
             const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width))
@@ -2467,32 +3106,147 @@ export default function LocalVideoPlayer({
               </div>
             </div>
           )}
-          <div className="relative h-[3px] w-full overflow-hidden rounded-full bg-white/25 transition-all duration-150 group-hover/seek:h-1.5">
+          {/* Arrow-key preview: frames SKIP_SECONDS apart around the previewed
+              position, which is the highlighted one in the middle. */}
+          {keyScrub && (
+            <div
+              data-player-timeline-carousel
+              aria-hidden
+              className="pointer-events-none absolute inset-x-0 bottom-full mb-3 flex items-start justify-center gap-2 overflow-hidden sm:gap-3"
+            >
+              {Array.from({ length: KEY_SCRUB_SIDE_FRAMES * 2 + 1 }, (_, index) => {
+                const offset = index - KEY_SCRUB_SIDE_FRAMES
+                const frame = keyScrub.frames[index]
+                const selected = offset === 0
+                return (
+                  <div key={offset} className="flex w-[19%] shrink-0 flex-col items-center gap-1.5">
+                    <div
+                      className={cn(
+                        // A real border (not a ring: a box-shadow, cut off by the
+                        // row's overflow and not painted on the TV's WebView).
+                        "w-full overflow-hidden rounded-md border-[3px] bg-neutral-900 shadow-lg",
+                        selected ? "border-white" : "border-transparent opacity-60",
+                        !frame && "invisible"
+                      )}
+                      style={{ aspectRatio: "16 / 9" }}
+                    >
+                      {frame && <img src={frame} alt="" className="h-full w-full object-cover" />}
+                    </div>
+                    {selected && (
+                      <div className="rounded-md bg-black/85 px-2 py-1 text-xs font-medium tabular-nums text-white shadow-lg">
+                        {formatTime(keyScrub.target)}
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          )}
+          <div className="relative h-[3px] w-full overflow-hidden rounded-full bg-white/25 transition-[height] duration-150 group-hover/seek:h-1.5 group-focus-within/seek:h-1.5">
             <div className="absolute inset-y-0 left-0 rounded-full bg-white" style={{ width: `${progressPct}%` }} />
           </div>
           <div
-            className="pointer-events-none absolute top-1/2 size-3 -translate-y-1/2 rounded-full bg-white opacity-0 shadow-md transition-opacity duration-150 group-hover/seek:opacity-100"
+            className="pointer-events-none absolute top-1/2 size-3 -translate-y-1/2 rounded-full bg-white opacity-0 shadow-md transition-opacity duration-150 group-hover/seek:opacity-100 group-focus-within/seek:opacity-100"
             style={{ left: `calc(${progressPct}% - 6px)` }}
           />
           <input
+            data-player-timeline-input
+            aria-label={t("player.seek")}
+            aria-valuetext={`${formatTime(currentTime)} / ${formatTime(duration)}`}
             type="range"
             min={0}
             max={Math.max(duration, 1)}
             step={0.5}
             value={Math.min(currentTime, duration || currentTime)}
-            onChange={(event) => setCurrentTime(Number(event.target.value))}
-            onPointerDown={() => { scrubbingRef.current = true }}
-            onPointerUp={(event) => {
-              scrubbingRef.current = false
-              seekTo(Number((event.target as HTMLInputElement).value))
+            onChange={(event) => {
+              const target = Number(event.target.value)
+              setCurrentTime(target)
+              if (!scrubbingRef.current) seekTo(target)
+              registerActivity()
             }}
-            className="absolute inset-0 h-full w-full cursor-pointer appearance-none bg-transparent opacity-0"
+            onKeyDown={(event) => {
+              if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+                event.preventDefault()
+                event.stopPropagation()
+                moveKeyScrub(event.key === "ArrowLeft" ? -1 : 1, event.repeat)
+                registerActivity()
+                return
+              }
+              const target = event.key === "Home" ? 0
+                : event.key === "End" ? duration : null
+              if (target === null && event.key !== "Enter") return
+              event.preventDefault()
+              event.stopPropagation()
+              // OK on a pending preview seeks there now instead of pausing.
+              if (event.key === "Enter" && keyScrubRef.current?.commitTimer) commitKeyScrub()
+              else if (target !== null) seekTo(target)
+              else togglePlay()
+              registerActivity()
+            }}
+            onPointerDown={(event) => {
+              // Handle the drag consistently on WebView and browsers, including
+              // release outside the bar; native range dragging varies by host.
+              event.preventDefault()
+              event.currentTarget.focus({ preventScroll: true })
+              scrubbingRef.current = true
+              event.currentTarget.setPointerCapture(event.pointerId)
+              previewTimelinePosition(event)
+              registerActivity()
+            }}
+            onPointerMove={(event) => {
+              if (!scrubbingRef.current) return
+              previewTimelinePosition(event)
+              registerActivity()
+            }}
+            onPointerUp={(event) => {
+              if (!scrubbingRef.current) return
+              const target = previewTimelinePosition(event)
+              scrubbingRef.current = false
+              timelineTargetRef.current = null
+              seekTo(target)
+              if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
+              registerActivity()
+            }}
+            onPointerCancel={() => {
+              scrubbingRef.current = false
+              timelineTargetRef.current = null
+              setCurrentTime(videoRef.current?.currentTime ?? currentTime)
+            }}
+            onLostPointerCapture={() => {
+              if (!scrubbingRef.current) return
+              scrubbingRef.current = false
+              timelineTargetRef.current = null
+              setCurrentTime(videoRef.current?.currentTime ?? currentTime)
+            }}
+            onBlur={() => {
+              // Leaving the bar mid-preview (up/down to the buttons) still goes there.
+              const state = keyScrubRef.current
+              if (state) {
+                commitKeyScrub()
+                window.clearTimeout(state.lingerTimer)
+                keyScrubRef.current = null
+                setKeyScrub(null)
+                return
+              }
+              if (!scrubbingRef.current) return
+              scrubbingRef.current = false
+              timelineTargetRef.current = null
+              setCurrentTime(videoRef.current?.currentTime ?? currentTime)
+            }}
+            className="absolute inset-0 h-full w-full touch-none cursor-pointer appearance-none bg-transparent opacity-0"
           />
         </div>
 
-        <div className="flex items-center gap-1 sm:gap-2">
-          <Button variant="ghost" size="icon" className="rounded-md text-white hover:bg-white/10 hover:text-white" onClick={togglePlay}>
+        {/* A phone in portrait (< sm): play/pause and ±10 s are the big buttons over
+            the picture and volume is the phone's own keys, so the bar keeps only what
+            has no other place — and its buttons a little smaller, so all of them fit. */}
+        <div className="flex items-center gap-1 sm:gap-2 max-sm:gap-0.5 max-sm:[&_button]:size-8">
+          <Button variant="ghost" size="icon" className="rounded-md text-white hover:bg-white/10 hover:text-white max-sm:hidden" onClick={togglePlay}>
             {playing ? <Pause className="size-4" fill="currentColor" /> : <Play className="size-4" fill="currentColor" />}
+          </Button>
+
+          <Button variant="ghost" size="icon" aria-label={t("player.restart")} title={t("player.restart")} className="rounded-md text-white hover:bg-white/10 hover:text-white max-sm:hidden" onClick={restartPlayback}>
+            <ListRestart className="size-4" />
           </Button>
 
           <Button variant="ghost" size="icon" className="hidden rounded-md text-white hover:bg-white/10 hover:text-white sm:inline-flex" onClick={() => skip(-SKIP_SECONDS)}>
@@ -2534,12 +3288,12 @@ export default function LocalVideoPlayer({
             </>
           )}
 
-          <div className="group/volume flex items-center">
+          <div className="group/volume flex items-center max-sm:hidden">
             <Button variant="ghost" size="icon" className="rounded-md text-white hover:bg-white/10 hover:text-white" onClick={toggleMute}>
               <VolumeIcon muted={muted} volume={volume} className="size-4" />
             </Button>
             {/* Hidden until hover — reveals a filled track (painted = current volume, left of the thumb) */}
-            <div className="hidden w-0 items-center overflow-hidden transition-all duration-200 ease-out group-hover/volume:w-[74px] sm:flex">
+            <div className="hidden w-0 items-center overflow-hidden transition-[width] duration-200 ease-out group-hover/volume:w-[74px] sm:flex">
               <div className="relative mx-[5px] flex h-4 w-16 shrink-0 items-center">
                 <div className="relative h-1 w-full overflow-hidden rounded-full bg-white/25">
                   <div className="absolute inset-y-0 left-0 rounded-full bg-white" style={{ width: `${(muted ? 0 : volume) * 100}%` }} />
@@ -2561,11 +3315,23 @@ export default function LocalVideoPlayer({
             </div>
           </div>
 
-          <span className="ml-1 text-xs tabular-nums text-white/85 sm:text-sm">
+          <span className="ml-1 whitespace-nowrap text-xs tabular-nums text-white/85 sm:text-sm">
             {formatTime(currentTime)} <span className="text-white/45">/ {formatTime(duration)}</span>
           </span>
 
-          <div className="ml-auto flex items-center gap-1 sm:gap-1.5">
+          <div className="ml-auto flex items-center gap-1 sm:gap-1.5 max-sm:gap-0">
+            {/* A phone in portrait shows the episode list right under the picture: the
+                picker is only for fullscreen there. */}
+            {episodes.length > 0 && media && onPlayNext && (fullscreen || !narrowScreen) && (
+              <PlayerEpisodePicker
+                episodes={episodes}
+                current={media}
+                open={episodesOpen}
+                onOpenChange={handleEpisodesOpenChange}
+                onSelect={onPlayNext}
+                container={containerRef.current}
+              />
+            )}
             {audioOptions.length > 1 && (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
@@ -2634,7 +3400,9 @@ export default function LocalVideoPlayer({
               </DropdownMenuContent>
             </DropdownMenu>
 
-            <Button variant="ghost" size="icon" className="rounded-md text-white hover:bg-white/10 hover:text-white" onClick={toggleFullscreen}>
+            {castAvailable() && <CastButton active={Boolean(castSession)} onClick={() => setCastPickerOpen(true)} />}
+
+            <Button variant="ghost" size="icon" data-tv-hide className="rounded-md text-white hover:bg-white/10 hover:text-white" onClick={toggleFullscreen}>
               {fullscreen ? <Minimize className="size-4" /> : <Maximize className="size-4" />}
             </Button>
           </div>
@@ -2649,11 +3417,12 @@ export default function LocalVideoPlayer({
       {skipAction && (
         <button
           key={skipAction.label}
+          ref={skipButtonRef}
           onClick={(event) => {
             event.stopPropagation()
             seekTo(skipAction.to)
           }}
-          className="absolute bottom-16 right-3 z-30 flex cursor-pointer items-center gap-2 rounded-md bg-black/55 px-3.5 py-2 text-sm font-semibold text-white shadow-[0_8px_24px_rgba(0,0,0,0.4)] ring-1 ring-white/30 backdrop-blur-md transition-all animate-scale-in hover:bg-white hover:text-black active:scale-95 sm:bottom-28 sm:right-6 sm:px-5 sm:py-2.5 sm:text-base"
+          className="absolute bottom-16 right-3 z-30 flex cursor-pointer items-center gap-2 rounded-md bg-black/55 px-3.5 py-2 text-sm font-semibold text-white shadow-[0_8px_24px_rgba(0,0,0,0.4)] ring-1 ring-white/30 backdrop-blur-md transition-[background-color,color,transform] animate-scale-in hover:bg-white hover:text-black active:scale-95 sm:bottom-28 sm:right-6 sm:px-5 sm:py-2.5 sm:text-base max-sm:top-3 max-sm:bottom-auto max-sm:px-3 max-sm:py-1.5 max-sm:text-xs"
         >
           {skipAction.label}
           <SkipForward className="size-4" fill="currentColor" />
@@ -2683,6 +3452,7 @@ export default function LocalVideoPlayer({
           />
           <div className="relative flex items-center gap-3 px-4 pb-4 pt-2 sm:px-6 sm:pb-5">
             <button
+              data-player-ring
               onClick={playNextNow}
               className="relative aspect-video h-12 shrink-0 cursor-pointer overflow-hidden rounded-md bg-neutral-900 ring-1 ring-white/15 sm:h-14"
               aria-label={t("player.nextEpisode")}
@@ -2720,6 +3490,7 @@ export default function LocalVideoPlayer({
               <X className="size-4" />
             </button>
             <button
+              data-player-ring
               onClick={playNextNow}
               className={cn(
                 "relative flex h-9 shrink-0 cursor-pointer items-center justify-center gap-1.5 overflow-hidden rounded-full text-sm font-semibold",
@@ -2764,7 +3535,7 @@ export default function LocalVideoPlayer({
           >
             <X className="size-3" />
           </button>
-          <button onClick={playNextNow} className="group flex h-full w-full cursor-pointer text-left">
+          <button data-player-ring onClick={playNextNow} className="group relative flex h-full w-full cursor-pointer rounded-[inherit] text-left">
             <div className="relative h-full aspect-video shrink-0 overflow-hidden bg-neutral-900">
               {nextEpisodeImage ? (
                 <img

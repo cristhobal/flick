@@ -339,6 +339,11 @@ function pickHeroItem(items: TMDbMovie[]): TMDbMovie | null {
   return topApiResults[Math.floor(Math.random() * topApiResults.length)]
 }
 
+/** The local library (the TV app's) can't be reached: why. */
+export interface LibraryUnavailable {
+  reason: "disk" | "server"
+}
+
 export interface TMDbState {
   hero: Movie | null
   categories: Category[]
@@ -351,6 +356,12 @@ export interface TMDbState {
   trendingTmdbIds: Set<number>
   search: (query: string) => Promise<Movie[]>
   loadDetail: (tmdbId: number, type: Movie["type"]) => Promise<Movie | null>
+  /** Local library only: set while it can't be reached (checked again on its own). */
+  unavailable?: LibraryUnavailable | null
+  /** Local library only: a check is in flight. */
+  checking?: boolean
+  /** Local library only: check again now. */
+  retry?: () => void
 }
 
 export function useTMDB(): TMDbState {

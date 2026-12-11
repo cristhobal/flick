@@ -2,6 +2,7 @@
 
 import { useState, useRef, useEffect, useCallback, useLayoutEffect } from "react"
 import { createPortal } from "react-dom"
+import { isTV } from "@/lib/tv"
 import { Star, Calendar, MapPin, VenusAndMars, Film } from "lucide-react"
 import type { TMDbCast, TMDbPerson } from "@/lib/tmdb"
 import { fetchPersonDetails } from "@/lib/tmdb"
@@ -132,7 +133,7 @@ export default function CastCard({ actor, index = 0, onActorClick }: CastCardPro
   }, [])
 
   const handleCardEnter = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (window.matchMedia("(hover: none)").matches) return
+    if (isTV() || window.matchMedia("(hover: none)").matches) return
     clearTimeout(hideTimerRef.current)
     window.dispatchEvent(
       new CustomEvent<string>(PREVIEW_OPEN_EVENT, { detail: previewIdRef.current })
@@ -178,7 +179,7 @@ export default function CastCard({ actor, index = 0, onActorClick }: CastCardPro
   }
 
   const handleCardLeave = () => {
-    if (window.matchMedia("(hover: none)").matches) return
+    if (isTV() || window.matchMedia("(hover: none)").matches) return
     clearTimeout(showTimerRef.current)
     showTimerRef.current = undefined
     scheduleHide(280)

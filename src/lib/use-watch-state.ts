@@ -1,7 +1,16 @@
 import { useCallback, useSyncExternalStore } from "react"
-import { getWatchState, WATCH_PROGRESS_EVENT, type WatchState } from "@/lib/watch-progress"
+import {
+  getWatchState,
+  WATCH_PROGRESS_EVENT,
+  type WatchState,
+} from "@/lib/watch-progress"
 
-const IDLE: WatchState = { inProgress: false, entry: null, ratio: 0 }
+const IDLE: WatchState = {
+  inProgress: false,
+  watched: false,
+  entry: null,
+  ratio: 0,
+}
 
 function subscribe(onChange: () => void) {
   if (typeof window === "undefined") return () => {}
@@ -26,6 +35,7 @@ function snapshot(id: string): WatchState {
   if (
     prev &&
     prev.inProgress === next.inProgress &&
+    prev.watched === next.watched &&
     prev.entry?.currentTime === next.entry?.currentTime &&
     prev.entry?.updatedAt === next.entry?.updatedAt
   ) {

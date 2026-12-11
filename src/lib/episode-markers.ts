@@ -15,6 +15,8 @@ export interface MarkerInterval {
 }
 
 export interface EpisodeMarkers {
+  // "Previously on…" at the start of the episode: gets a "skip recap" button.
+  recap?: MarkerInterval | null
   opening: MarkerInterval | null
   ending: MarkerInterval | null
   // Next-episode card behaviour. `undefined` = the config doesn't say; the player
@@ -37,6 +39,7 @@ export interface EpisodeMarkers {
 type RawTime = string | number
 type RawInterval = { start: RawTime; end?: RawTime } | null
 interface RawMarkers {
+  recap?: RawInterval
   opening?: RawInterval
   ending?: RawInterval
   postCredits?: boolean | RawInterval
@@ -150,6 +153,7 @@ export function resolveEpisodeMarkers(identity: EpisodeIdentity, duration: numbe
   if (rawNextCardAt != null && nextCardAt === null) warn("nextCardAt", rawNextCardAt)
 
   return {
+    recap: toInterval(pick(levels, "recap"), duration, `${label} recap`),
     opening: toInterval(pick(levels, "opening"), duration, `${label} opening`),
     ending: toInterval(pick(levels, "ending"), duration, `${label} ending`),
     postCredits: typeof postCredits === "boolean" ? postCredits : undefined,

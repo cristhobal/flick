@@ -50,38 +50,55 @@
 }
 
 :root {
-    --background: oklch(0.11 0 0);
+    /* shadcn preset bcivW9ia (radix, zinc): its dark theme, as generated. */
+    --background: oklch(0.141 0.005 285.823);
     --foreground: oklch(0.985 0 0);
-    --card: oklch(0.15 0 0);
+    --card: oklch(0.21 0.006 285.885);
     --card-foreground: oklch(0.985 0 0);
-    --popover: oklch(0.15 0 0);
+    --popover: oklch(0.21 0.006 285.885);
     --popover-foreground: oklch(0.985 0 0);
-    --primary: oklch(0.985 0 0);
-    --primary-foreground: oklch(0.15 0 0);
-    --secondary: oklch(0.25 0 0);
+    --primary: oklch(0.92 0.004 286.32);
+    --primary-foreground: oklch(0.21 0.006 285.885);
+    --secondary: oklch(0.274 0.006 286.033);
     --secondary-foreground: oklch(0.985 0 0);
-    --muted: oklch(0.25 0 0);
-    --muted-foreground: oklch(0.65 0 0);
-    --accent: oklch(0.25 0 0);
+    --muted: oklch(0.274 0.006 286.033);
+    --muted-foreground: oklch(0.705 0.015 286.067);
+    --accent: oklch(0.274 0.006 286.033);
     --accent-foreground: oklch(0.985 0 0);
-    --destructive: oklch(0.6 0 0);
-    --border: oklch(1 0 0 / 8%);
-    --input: oklch(1 0 0 / 12%);
-    --ring: oklch(0.55 0 0);
-    --chart-1: oklch(0.85 0 0);
-    --chart-2: oklch(0.65 0 0);
-    --chart-3: oklch(0.5 0 0);
-    --chart-4: oklch(0.4 0 0);
-    --chart-5: oklch(0.3 0 0);
-    --radius: 0.625rem;
-    --sidebar: oklch(0.12 0 0);
+    --destructive: oklch(0.704 0.191 22.216);
+    --border: oklch(1 0 0 / 10%);
+    --input: oklch(1 0 0 / 15%);
+    --ring: oklch(0.552 0.016 285.938);
+    --chart-1: oklch(0.871 0.006 286.286);
+    --chart-2: oklch(0.552 0.016 285.938);
+    --chart-3: oklch(0.442 0.017 285.786);
+    --chart-4: oklch(0.37 0.013 285.805);
+    --chart-5: oklch(0.274 0.006 286.033);
+    --sidebar: oklch(0.21 0.006 285.885);
     --sidebar-foreground: oklch(0.985 0 0);
-    --sidebar-primary: oklch(0.985 0 0);
-    --sidebar-primary-foreground: oklch(0.12 0 0);
-    --sidebar-accent: oklch(0.25 0 0);
+    --sidebar-primary: oklch(0.488 0.243 264.376);
+    --sidebar-primary-foreground: oklch(0.985 0 0);
+    --sidebar-accent: oklch(0.274 0.006 286.033);
     --sidebar-accent-foreground: oklch(0.985 0 0);
-    --sidebar-border: oklch(1 0 0 / 8%);
-    --sidebar-ring: oklch(0.55 0 0);
+    --sidebar-border: oklch(1 0 0 / 10%);
+    --sidebar-ring: oklch(0.552 0.016 285.938);
+    --radius: 0.45rem;
+
+    /* ─── The app paints with Tailwind's black / neutral classes: in the
+       shadcn preset bcivW9ia (zinc) they are the theme's zinc, and black is
+       the theme's background (zinc-950). ─── */
+    --color-black: oklch(0.141 0.005 285.823);
+    --color-neutral-50: oklch(0.985 0 0);
+    --color-neutral-100: oklch(0.967 0.001 286.375);
+    --color-neutral-200: oklch(0.92 0.004 286.32);
+    --color-neutral-300: oklch(0.871 0.006 286.286);
+    --color-neutral-400: oklch(0.705 0.015 286.067);
+    --color-neutral-500: oklch(0.552 0.016 285.938);
+    --color-neutral-600: oklch(0.442 0.017 285.786);
+    --color-neutral-700: oklch(0.37 0.013 285.805);
+    --color-neutral-800: oklch(0.274 0.006 286.033);
+    --color-neutral-900: oklch(0.21 0.006 285.885);
+    --color-neutral-950: oklch(0.141 0.005 285.823);
     --drawer-shadow: 24px 0 80px rgba(0, 0, 0, 0.8);
 
     /* ─── Animation tokens ─────────────────────────────────────── */
@@ -101,37 +118,38 @@
 }
 
 .light {
-    --background: oklch(0.985 0 0);
-    --foreground: oklch(0.11 0 0);
-    --card: oklch(0.97 0 0);
-    --card-foreground: oklch(0.11 0 0);
-    --popover: oklch(0.985 0 0);
-    --popover-foreground: oklch(0.11 0 0);
-    --primary: oklch(0.11 0 0);
+    /* shadcn preset bcivW9ia (radix, zinc): its light theme, as generated. */
+    --background: oklch(1 0 0);
+    --foreground: oklch(0.141 0.005 285.823);
+    --card: oklch(1 0 0);
+    --card-foreground: oklch(0.141 0.005 285.823);
+    --popover: oklch(1 0 0);
+    --popover-foreground: oklch(0.141 0.005 285.823);
+    --primary: oklch(0.21 0.006 285.885);
     --primary-foreground: oklch(0.985 0 0);
-    --secondary: oklch(0.93 0 0);
-    --secondary-foreground: oklch(0.11 0 0);
-    --muted: oklch(0.93 0 0);
-    --muted-foreground: oklch(0.5 0 0);
-    --accent: oklch(0.93 0 0);
-    --accent-foreground: oklch(0.11 0 0);
-    --destructive: oklch(0.6 0 0);
-    --border: oklch(0 0 0 / 12%);
-    --input: oklch(0 0 0 / 15%);
-    --ring: oklch(0.3 0 0);
-    --chart-1: oklch(0.15 0 0);
-    --chart-2: oklch(0.35 0 0);
-    --chart-3: oklch(0.5 0 0);
-    --chart-4: oklch(0.6 0 0);
-    --chart-5: oklch(0.7 0 0);
-    --sidebar: oklch(0.97 0 0);
-    --sidebar-foreground: oklch(0.11 0 0);
-    --sidebar-primary: oklch(0.11 0 0);
+    --secondary: oklch(0.967 0.001 286.375);
+    --secondary-foreground: oklch(0.21 0.006 285.885);
+    --muted: oklch(0.967 0.001 286.375);
+    --muted-foreground: oklch(0.552 0.016 285.938);
+    --accent: oklch(0.967 0.001 286.375);
+    --accent-foreground: oklch(0.21 0.006 285.885);
+    --destructive: oklch(0.577 0.245 27.325);
+    --border: oklch(0.92 0.004 286.32);
+    --input: oklch(0.92 0.004 286.32);
+    --ring: oklch(0.705 0.015 286.067);
+    --chart-1: oklch(0.871 0.006 286.286);
+    --chart-2: oklch(0.552 0.016 285.938);
+    --chart-3: oklch(0.442 0.017 285.786);
+    --chart-4: oklch(0.37 0.013 285.805);
+    --chart-5: oklch(0.274 0.006 286.033);
+    --sidebar: oklch(0.985 0 0);
+    --sidebar-foreground: oklch(0.141 0.005 285.823);
+    --sidebar-primary: oklch(0.21 0.006 285.885);
     --sidebar-primary-foreground: oklch(0.985 0 0);
-    --sidebar-accent: oklch(0.93 0 0);
-    --sidebar-accent-foreground: oklch(0.11 0 0);
-    --sidebar-border: oklch(0 0 0 / 8%);
-    --sidebar-ring: oklch(0.3 0 0);
+    --sidebar-accent: oklch(0.967 0.001 286.375);
+    --sidebar-accent-foreground: oklch(0.21 0.006 285.885);
+    --sidebar-border: oklch(0.92 0.004 286.32);
+    --sidebar-ring: oklch(0.705 0.015 286.067);
     --drawer-shadow: 24px 0 80px rgba(0, 0, 0, 0.08);
 
     /* ─── Tailwind color token overrides for light mode ──── */
@@ -154,6 +172,9 @@
 @layer base {
   * {
     @apply border-border outline-ring/50;
+  }
+  button:not(:disabled), [role="button"]:not(:disabled) {
+    cursor: pointer;
   }
    body {
      @apply bg-background text-foreground;
@@ -410,7 +431,6 @@
     gap: 0.75rem;
   }
 
-
   .metadata-grid {
     display: flex;
     flex-wrap: wrap;
@@ -469,7 +489,6 @@
     .content-container {
       padding-inline: 1.5rem;
     }
-
 
     .metadata-badge-wide {
       max-width: min(100%, 42rem);
@@ -653,6 +672,41 @@
   .stagger-10 { animation-delay: 500ms; }
 }
 
+/* Keep player panels mounted so entry and exit transitions can both finish. */
+.player-episode-sidebar {
+  will-change: transform, opacity;
+  opacity: 0;
+  transform: translateX(100%);
+  visibility: hidden;
+  transition: transform 280ms var(--ease-decel), opacity 220ms ease, visibility 0s 280ms;
+}
+.player-episode-sidebar[data-state="open"] {
+  opacity: 1;
+  transform: translateX(0);
+  visibility: visible;
+  transition-delay: 0s;
+}
+.player-transport,
+.player-controls {
+  will-change: transform, opacity;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 220ms ease, transform 220ms var(--ease-decel), visibility 0s 220ms;
+}
+.player-transport {
+  transform: scale(0.96);
+}
+.player-controls {
+  transform: translateY(0.5rem);
+}
+.player-transport[data-state="open"],
+.player-controls[data-state="open"] {
+  opacity: 1;
+  transform: none;
+  visibility: visible;
+  transition-delay: 0s;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -695,3 +749,478 @@
 .light .flick-scroll-thumb.is-active {
   background-color: rgba(0, 0, 0, 0.45);
 }
+
+/* ===== VICIO's apps (TV and phone, html[data-vicio]) =====
+   The side menu's accent is the app's own neutral (the buttons' white on
+   zinc), not the shadcn preset's blue. The website (flick) keeps its own. */
+html[data-vicio]:not(.light) {
+  --sidebar: oklch(0.141 0.005 285.823);
+  --sidebar-primary: oklch(0.92 0.004 286.32);
+  --sidebar-primary-foreground: oklch(0.21 0.006 285.885);
+  --sidebar-accent: oklch(0.274 0.006 286.033);
+}
+
+/* ===== Android TV (Flick TV app, html[data-tv], see src/lib/tv.ts) =====
+   The page is laid out 1280 CSS px wide (desktop layout at 1.5x on a 1080p
+   TV) with MyOS's type scale and edge margins. Focus looks like the MyOS launcher: a white 3px ring 3px out, and
+   artwork cards lift towards the viewer (scale + deep shadow) on a soft
+   settle curve. Only transform/opacity animate, for the low-end box. */
+html[data-tv] {
+  --tv-focus: #fff;
+  --ease-tv: cubic-bezier(0.22, 1, 0.36, 1);
+  scroll-behavior: auto;
+  /* 10-foot scale: the root font follows the viewport (every size is in rem), so
+     1rem is ~30 physical px on a 1080p TV and proportional on 4K. Tailwind's
+     breakpoints are media queries, which don't follow the root font: the layout
+     stays the 1280 px desktop one, only bigger. */
+  font-size: clamp(14px, min(1.55vw, 2.75vh), 96px);
+}
+/* Like MyOS: no scrollbars on the TV. Everything still scrolls — the remote moves
+   the focus and the page follows it. */
+html[data-tv] * {
+  scrollbar-width: none;
+}
+html[data-tv] *::-webkit-scrollbar {
+  display: none;
+}
+html[data-tv] [data-scroll-area-bar] {
+  display: none !important;
+}
+/* MyOS keeps content 2.5rem from the screen edges (TV overscan). */
+html[data-tv] .content-container {
+  padding-inline: 2.5rem;
+}
+html[data-tv],
+html[data-tv] * {
+  cursor: none !important;
+}
+html[data-tv] :focus {
+  outline: none;
+}
+/* MyOS's ring is 3 CSS px at 2x = 6 physical px; this page renders at 1.5x. */
+html[data-tv] :focus-visible {
+  outline: 4px solid var(--tv-focus) !important;
+  outline-offset: 4px;
+  box-shadow: none;
+}
+/* Player controls sit inside clipped surfaces and scroll viewports. Keep the
+   entire focus outline inside their bounds; animate the artwork, not the row. */
+html[data-tv] [data-player-root] :focus-visible {
+  outline: 4px solid var(--tv-focus) !important;
+  outline-offset: -4px;
+}
+/* Controls whose artwork or fill covers their inside (the next-episode card): an
+   inset outline is painted under those layers and only showed in places. The
+   ring goes on a layer above everything in the control instead. */
+html[data-tv] [data-player-root] [data-player-ring]:focus-visible {
+  outline: none !important;
+  /* Not an artwork tile: the tiles' lift (scale) made it outgrow its clipped
+     card and cut the ring off. */
+  transform: none;
+  box-shadow: none;
+}
+html[data-tv] [data-player-root] [data-player-ring]:focus-visible::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  border: 4px solid var(--tv-focus);
+  border-radius: inherit;
+  pointer-events: none;
+}
+html[data-tv] [data-player-root] [data-player-timeline]:focus-within {
+  outline: 4px solid var(--tv-focus);
+  outline-offset: -4px;
+  background-color: rgb(255 255 255 / 0.08);
+}
+html[data-tv] [data-player-root] [data-player-episode] {
+  transition: background-color 180ms ease;
+}
+html[data-tv] [data-player-root] [data-player-episode]:focus-visible {
+  transform: none;
+  background-color: rgb(255 255 255 / 0.12);
+  box-shadow: none;
+}
+html[data-tv] [data-player-root] [data-player-episode] img {
+  transition: transform 240ms var(--ease-tv);
+}
+html[data-tv] [data-player-root] [data-player-episode]:focus-visible img {
+  transform: scale(1.04);
+}
+/* Artwork tiles (posters, episode stills, cast photos). */
+html[data-tv] .cursor-pointer:has(img),
+html[data-tv] .cv-card [tabindex] {
+  transition: transform 300ms var(--ease-tv);
+  will-change: transform;
+}
+html[data-tv] .cursor-pointer:has(img):focus-visible,
+html[data-tv] .cv-card [tabindex]:focus-visible {
+  position: relative;
+  z-index: 10;
+  transform: scale(1.07);
+  box-shadow: 0 1.25rem 2.5rem -0.5rem rgb(0 0 0 / 0.65);
+}
+/* Cards skip rendering off screen (content-visibility: auto), which also
+   clips their painting to the card's box: the focus ring around it and the
+   grown card were cut off. The focused card paints normally. */
+/* On the TV every card is rendered up front: skipped ones had to lay out, paint
+   and decode their poster as they scrolled in, and showed empty meanwhile. */
+html[data-tv] .cv-card {
+  content-visibility: visible;
+  position: relative;
+}
+html[data-tv] .cv-card:focus-within {
+  /* Each card is its own stacking context (its entry animation): raise the
+     whole card so its ring and shadow paint over the neighbours.
+     (:focus-within, not :has(:focus-visible): Chromium 113 re-checked :has()
+     across every card on each press.) */
+  z-index: 10;
+}
+/* The lift's shadow, done like MyOS (lib/launcher/focus.ts there): a fixed shadow
+   on its own layer that fades in and grows with the poster. Changing the poster's
+   own box-shadow re-rastered the whole poster (artwork included) on every press,
+   both the card leaving and the one arriving. The poster is the card's only
+   child, so this box is the poster's. Same look, same timing. */
+html[data-tv] .cv-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  box-shadow: 0 1.25rem 2.5rem -0.5rem rgb(0 0 0 / 0.65);
+  opacity: 0;
+  will-change: transform, opacity;
+  transition: transform 300ms var(--ease-tv), opacity 300ms var(--ease-tv);
+}
+html[data-tv] .cv-card:focus-within::before {
+  opacity: 1;
+  transform: scale(1.07);
+}
+html[data-tv] .cv-card:focus-within:has([data-tv-pressed])::before {
+  transform: scale(1.02);
+  transition-duration: 150ms;
+}
+html[data-tv] .cv-card > .cursor-pointer:focus-visible {
+  /* Its resting shadow (shadow-md) stays as is: the deep one is the ::before. */
+  box-shadow: revert-layer;
+}
+/* The artwork's hover zoom is off on the TV (the tile grows instead): its own
+   compositor layer, one more per card, only cost memory. */
+html[data-tv] .cv-card img {
+  will-change: auto;
+}
+/* OK held (long press, src/lib/tv.ts): the card sinks back, as in MyOS. */
+html[data-tv] .cursor-pointer:has(img)[data-tv-pressed]:focus-visible {
+  transform: scale(1.02);
+  transition-duration: 150ms;
+}
+/* The movie preview opened by a long press takes the remote (MovieCard). */
+html[data-tv] article[data-tv-layer] {
+  pointer-events: auto;
+}
+/* Hover zoom of the artwork stays off: the tile itself grows. */
+html[data-tv] .cursor-pointer:has(img):focus-visible img {
+  transform: none;
+}
+/* Rows scroll sideways, which clips anything outside them: room for the
+   grown card and its ring without moving the layout. */
+html[data-tv] [data-tv-row],
+html[data-tv] .overflow-x-auto {
+  padding: 1.25rem 1rem;
+  margin-top: -1.25rem;
+  margin-inline: -1rem;
+  scroll-padding-inline: 1rem;
+}
+/* Native playback (src/lib/native-video.ts): the video is drawn by the app UNDER
+   the page, so nothing may paint behind the player: the page and the player's
+   ancestors lose their backgrounds, and the title backdrop stops where the player
+   ends. In the player's own fullscreen everything else steps aside (menus stay). */
+html.flick-native-video,
+html.flick-native-video body {
+  background: transparent !important;
+}
+html.flick-native-video :has([data-native-video]) {
+  background-color: transparent !important;
+  background-image: none !important;
+}
+/* The stand-in <video> has no source of its own: Android's WebView would draw its
+   default poster (a big grey play button) over the real picture. It keeps its box
+   (the native surface and the subtitles follow it), just not its paint. */
+html.flick-native-video [data-native-video] {
+  opacity: 0;
+}
+/* Native playback: the picture is the Android surface under the see-through
+   WebView, outside what the page can read, so the controls' frosted glass
+   (backdrop-filter) has nothing behind it to blur and looks the same without it.
+   It still cost the box's GPU a full blur pass of each of those areas on every
+   frame — the controls' fades and the sidebar's slide crawled. */
+html.flick-native-video [data-player-root] * {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+html.flick-native-video [data-player-backdrop] {
+  clip-path: inset(clamp(220px, 56.25vw, 80svh) 0 0 0);
+}
+html.flick-native-video :has([data-pseudo-fullscreen]) > :not(:has([data-pseudo-fullscreen])):not([data-pseudo-fullscreen]):not([data-radix-popper-content-wrapper]):not([data-sonner-toaster]) {
+  visibility: hidden !important;
+}
+/* Text under ~20px at 1080p is unreadable from the sofa. */
+html[data-tv] .text-\[9px\] { font-size: 12px; }
+html[data-tv] .text-\[10px\] { font-size: 13px; }
+html[data-tv] .text-\[11px\] { font-size: 13px; }
+
+/* ─── TV home (src/components/TvHome.tsx) ───────────────────────────────
+   The navigation rail: icons only, 4.6rem wide; with the remote inside it opens to
+   show the labels, over the page and a dark scrim (transform/opacity only). */
+.tv-rail {
+  position: fixed;
+  inset-block: 0;
+  left: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  width: 4.6rem;
+  padding: 1.75rem 0.7rem 1.5rem;
+  background: linear-gradient(90deg, rgb(0 0 0 / 0.8), rgb(0 0 0 / 0));
+  transition: width 320ms var(--ease-tv, ease), background-color 320ms ease, box-shadow 320ms ease;
+}
+.tv-rail:focus-within {
+  width: 17rem;
+  background: linear-gradient(90deg, #0c0c0e 0%, #0c0c0e 70%, rgb(12 12 14 / 0.94) 100%);
+  box-shadow: 1px 0 0 rgb(255 255 255 / 0.06), 3rem 0 5rem rgb(0 0 0 / 0.6);
+}
+/* The page behind steps back while the rail is open. */
+.tv-rail-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 39;
+  pointer-events: none;
+  background: rgb(0 0 0 / 0.55);
+  opacity: 0;
+  transition: opacity 320ms ease;
+}
+.tv-rail-scrim:has(+ .tv-rail:focus-within) {
+  opacity: 1;
+}
+.tv-rail-logo {
+  display: flex;
+  align-items: center;
+  height: 2.4rem;
+  padding-inline: 0.95rem;
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: -0.05em;
+  color: #fff;
+  user-select: none;
+}
+/* The entries sit in the middle of the screen, the logo stays on top. */
+.tv-rail-items {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.35rem;
+  padding-bottom: 2.4rem;
+}
+.tv-rail-divider {
+  height: 1px;
+  margin: 0.45rem 0.95rem;
+  background: rgb(255 255 255 / 0.1);
+}
+.tv-rail-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  height: 2.9rem;
+  width: 100%;
+  padding-inline: 0.95rem;
+  border-radius: 0.8rem;
+  color: rgb(163 163 163);
+  text-align: left;
+  outline: none !important;
+  transition: background-color 200ms ease, color 200ms ease, transform 260ms var(--ease-tv, ease);
+}
+.tv-rail-icon {
+  width: 1.3rem;
+  height: 1.3rem;
+  flex-shrink: 0;
+}
+.tv-rail-label {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 1.05rem;
+  font-weight: 500;
+}
+/* The current section: white, with a bar on the edge. */
+.tv-rail-item[aria-current="page"] {
+  color: #fff;
+}
+.tv-rail-item[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  left: -0.7rem;
+  top: 0.7rem;
+  bottom: 0.7rem;
+  width: 0.2rem;
+  border-radius: 0 0.2rem 0.2rem 0;
+  background: #fff;
+}
+.tv-rail:focus-within .tv-rail-item[aria-current="page"] {
+  background: rgb(255 255 255 / 0.08);
+}
+.tv-rail-item:focus-visible {
+  background: #fff !important;
+  color: #000 !important;
+  transform: scale(1.03);
+}
+.tv-rail-item:focus-visible .tv-rail-label {
+  font-weight: 600;
+}
+/* Collapsed: icons only; open: the labels slide in. */
+.tv-rail .tv-rail-label {
+  opacity: 0;
+  transform: translateX(-0.5rem);
+  transition: opacity 220ms ease, transform 320ms var(--ease-tv, ease);
+}
+.tv-rail:focus-within .tv-rail-label {
+  opacity: 1;
+  transform: none;
+  transition-delay: 60ms;
+}
+/* The VICIO wordmark: the V alone while the rail is closed, I-C-I-O slide in. */
+.tv-rail-wordmark {
+  height: 1.35rem;
+  width: auto;
+  flex-shrink: 0;
+  overflow: visible;
+}
+.tv-home-body {
+  left: 6.4rem;
+}
+/* No ring on the rail and billboard buttons: they fill white when focused. */
+html[data-tv] .tv-billboard-in button:focus-visible,
+html[data-tv] [data-tv-fill]:focus-visible {
+  outline: none !important;
+}
+@keyframes tv-backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.tv-backdrop-in {
+  animation: tv-backdrop-in 600ms ease both;
+  mask-image: linear-gradient(90deg, transparent 0%, #000 30%);
+}
+@keyframes tv-billboard-in {
+  from { opacity: 0; transform: translateY(0.6rem); }
+  to { opacity: 1; transform: none; }
+}
+.tv-billboard-in {
+  animation: tv-billboard-in 420ms var(--ease-tv, ease) both;
+}
+
+/* ─── TV detail page (src/components/TvDetail.tsx) ─────────────────────── */
+html[data-tv] .tv-episode {
+  position: relative;
+  isolation: isolate;
+  will-change: transform;
+  transition: transform 300ms var(--ease-tv);
+}
+/* The focused tile's light fill fades on its own layer (MyOS's way): fading the
+   tile's background repainted the tile, still image included, every frame. */
+html[data-tv] .tv-episode::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: rgb(255 255 255 / 0.1);
+  opacity: 0;
+  pointer-events: none;
+  will-change: opacity;
+  transition: opacity 200ms ease;
+}
+html[data-tv] .tv-episode:focus-visible::before {
+  opacity: 1;
+}
+html[data-tv] .tv-episode:focus-visible {
+  outline: none !important;
+  transform: scale(1.04);
+}
+html[data-tv] .tv-episode:focus-visible > div:first-child {
+  box-shadow: 0 0 0 3px #fff;
+}
+html[data-tv] .tv-episode:focus-visible .tv-episode-play {
+  opacity: 1;
+}
+/* The TV player is always full screen: no toggle for it. */
+html[data-tv] [data-tv-hide] {
+  display: none !important;
+}
+html[data-tv] .tv-rail-item:focus-visible {
+  outline: none !important;
+}
+
+/* ─── TV detail sections (TvDetail.tsx): each one a screen stop ─────────── */
+.tv-detail-section {
+  padding-top: 2.8rem;
+}
+.tv-section-title {
+  margin-bottom: 1.6rem;
+  font-size: 1.45rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: #fff;
+}
+/* Cast: the photo takes the ring and grows; the name stays put. */
+html[data-tv] .tv-cast:focus-visible {
+  outline: none !important;
+}
+.tv-cast .tv-cast-photo {
+  will-change: transform;
+  transition: transform 300ms var(--ease-tv, ease);
+}
+html[data-tv] .tv-cast:focus-visible .tv-cast-photo {
+  transform: scale(1.05);
+}
+/* The ring and shadow around the photo fade in on their own layer, growing with
+   it (MyOS's way): animating the photo's box-shadow repainted the photo every
+   frame. The photo is the button's first child, full width, 2:3. */
+html[data-tv] .tv-cast {
+  position: relative;
+}
+html[data-tv] .tv-cast::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--radius-xl);
+  box-shadow: 0 0 0 3px #000, 0 0 0 6px #fff, 0 1rem 2rem -0.5rem rgb(0 0 0 / 0.7);
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+  transition: transform 300ms var(--ease-tv, ease), opacity 200ms ease;
+}
+html[data-tv] .tv-cast:focus-visible::before {
+  opacity: 1;
+  transform: scale(1.05);
+}
+
+/* ─── TV home hero: the first screen, scrolls away with the page ─────────── */
+.tv-hero {
+  /* The first row's title peeks at the bottom: there's more below. */
+  height: calc(100vh - 4.2rem);
+}
+.tv-hero-content {
+  padding: 0 0 3.6rem 6.4rem;
+}
+.tv-hero-backdrop {
+  animation: tv-backdrop-in 700ms ease both;
+}
+.tv-home-rows {
+  margin-top: -1.4rem;
+  padding-left: 6.4rem;
+}
+

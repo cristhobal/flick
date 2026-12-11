@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">VICIO</string>
+    <string name="searching">Buscando VICIO en tu red…</string>
+    <string name="not_found">No se encontró el servidor de VICIO en esta red Wi‑Fi. Abre VICIO en el PC y toca para reintentar.</string>
+</resources>

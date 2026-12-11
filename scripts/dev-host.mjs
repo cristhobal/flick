@@ -11,7 +11,11 @@ import { networkInterfaces } from "node:os"
 import { dirname, join } from "node:path"
 
 const require = createRequire(import.meta.url)
-const astroBin = join(dirname(require.resolve("astro/package.json")), "astro.js")
+// Astro's CLI entry as its package.json declares it (astro.js before v6,
+// bin/astro.mjs since).
+const astroPackage = require.resolve("astro/package.json")
+const { bin } = require(astroPackage)
+const astroBin = join(dirname(astroPackage), typeof bin === "string" ? bin : bin.astro)
 
 const child = spawn(process.execPath, [astroBin, "dev", "--host", ...process.argv.slice(2)], {
   stdio: ["inherit", "pipe", "inherit"],

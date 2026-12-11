@@ -2,13 +2,23 @@
 
 import { Component, type ErrorInfo, type ReactNode } from "react"
 import HomePage from "@/components/HomePage"
+import TvExitDialog from "@/components/TvExitDialog"
+import { CastMiniBar } from "@/components/cast/CastControls"
 import { I18nProvider } from "@/i18n/I18nProvider"
 import { ScrollViewportProvider } from "@/lib/scroll-container"
 import { installPreloadErrorRecovery } from "@/lib/lazy-with-reload"
+import { installTV } from "@/lib/tv"
+import { castReceiver } from "@/lib/cast/receiver"
 
 // Registered at module scope so it's listening before any lazy-loaded page
 // (MovieDetailPage, PlayerPage, ...) gets a chance to fail its dynamic import.
 installPreloadErrorRecovery()
+// Remote-control navigation inside the Flick TV app (no-op in browsers).
+if (typeof window !== "undefined") {
+  installTV()
+  // VICIO Cast: the TV shows up on phones from the moment the app opens, not only in the player.
+  castReceiver.begin()
+}
 
 class AppErrorBoundary extends Component<{ children: ReactNode }, { message: string | null }> {
   state: { message: string | null } = { message: null }
@@ -50,6 +60,9 @@ export default function App() {
       <I18nProvider>
         <ScrollViewportProvider>
           <HomePage />
+          <TvExitDialog />
+          {/* VICIO Cast on the phone: what the TV plays, while browsing. */}
+          <CastMiniBar />
         </ScrollViewportProvider>
       </I18nProvider>
     </AppErrorBoundary>

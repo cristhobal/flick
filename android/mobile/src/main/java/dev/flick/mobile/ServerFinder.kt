@@ -1,0 +1,99 @@
+package dev.flick.mobile
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import java.net.HttpURLConnection
+import java.net.Inet4Address
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.URL
+import java.util.concurrent.ExecutorCompletionService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+/**
+ * Finds VICIO's server on the PC (the same search as the TV app's
+ * ServerFinder): the last one found first, otherwise every address of the
+ * local /24 network on its ports, in parallel; a candidate only counts if it
+ * answers VICIO's own /api/local-prefs.
+ */
+class ServerFinder(context: Context) {
+
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences("vicio", Context.MODE_PRIVATE)
+    private val main = Handler(Looper.getMainLooper())
+    private val pool = Executors.newFixedThreadPool(64)
+
+    fun find(done: (String?) -> Unit) {
+        Thread {
+            val found = prefs.getString(KEY_SERVER, null)?.takeIf(::isVicio) ?: scan()
+            if (found != null) prefs.edit().putString(KEY_SERVER, found).apply()
+            main.post { done(found) }
+        }.start()
+    }
+
+    private fun scan(): String? {
+        val self = localAddress() ?: return null
+        val bytes = self.address
+        val prefix = "${bytes[0].toInt() and 255}.${bytes[1].toInt() and 255}.${bytes[2].toInt() and 255}"
+        val own = bytes[3].toInt() and 255
+        val started = System.currentTimeMillis()
+        val completion = ExecutorCompletionService<String?>(pool)
+        var pending = 0
+        for (port in PORTS) {
+            for (host in 1..254) {
+                if (host == own) continue
+                val address = "$prefix.$host"
+                completion.submit { if (portOpen(address, port)) "http://$address:$port/".takeIf(::isVicio) else null }
+                pending++
+            }
+        }
+        val deadline = started + SCAN_BUDGET_MS
+        while (pending > 0) {
+            val wait = deadline - System.currentTimeMillis()
+            if (wait <= 0) break
+            val result = completion.poll(wait, TimeUnit.MILLISECONDS) ?: break
+            pending--
+            val url = runCatching { result.get() }.getOrNull()
+            if (url != null) {
+                Log.i(TAG, "found $url in ${System.currentTimeMillis() - started} ms")
+                return url
+            }
+        }
+        Log.i(TAG, "no VICIO server on $prefix.0/24")
+        return null
+    }
+
+    private fun localAddress(): Inet4Address? {
+        val connectivity = appContext.getSystemService(ConnectivityManager::class.java)
+        val link = connectivity.getLinkProperties(connectivity.activeNetwork) ?: return null
+        return link.linkAddresses.map { it.address }.filterIsInstance<Inet4Address>().firstOrNull { it.isSiteLocalAddress }
+    }
+
+    private fun portOpen(host: String, port: Int): Boolean = runCatching {
+        Socket().use { it.connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS) }
+        true
+    }.getOrDefault(false)
+
+    private fun isVicio(base: String): Boolean = runCatching {
+        val connection = URL("${base}api/local-prefs").openConnection() as HttpURLConnection
+        connection.connectTimeout = CONNECT_TIMEOUT_MS
+        connection.readTimeout = 2500
+        try {
+            connection.responseCode == 200 && connection.inputStream.bufferedReader().use { it.readText() }.contains("\"prefs\"")
+        } finally {
+            connection.disconnect()
+        }
+    }.getOrDefault(false)
+
+    private companion object {
+        const val TAG = "VicioMobile"
+        const val KEY_SERVER = "server"
+        val PORTS = listOf(4321, 4322)
+        const val CONNECT_TIMEOUT_MS = 400
+        const val SCAN_BUDGET_MS = 4000L
+    }
+}

@@ -19,6 +19,30 @@ export function collectHomeImageUrls(heroes: (Movie | null | undefined)[], rows:
   return [...urls]
 }
 
+// The TV home: the hero at the size TvHome shows it (the full backdrop) and every
+// poster of every row, so nothing is left to load when scrolling.
+export function collectTvHomeImageUrls(hero: Movie | null | undefined, rows: Category[]): string[] {
+  const urls = new Set<string>()
+  const add = (url: string | null) => {
+    if (url) urls.add(url)
+  }
+  if (hero) add(backdropUrl(hero.backdropPath, "original")) // TvHome Hero
+  for (const row of rows) {
+    for (const movie of row.items) add(posterUrl(movie.posterPath, "w342")) // MovieCard
+  }
+  return [...urls]
+}
+
+// The other titles the TV hero rotates through, at its size.
+export function collectTvHeroImageUrls(heroes: (Movie | null | undefined)[]): string[] {
+  const urls = new Set<string>()
+  for (const hero of heroes) {
+    const url = hero ? backdropUrl(hero.backdropPath, "original") : null
+    if (url) urls.add(url)
+  }
+  return [...urls]
+}
+
 // Loads one image fully (fetched and decoded). A broken URL counts as done — the
 // component falls back the same way it would without the warm-up.
 function loadImage(url: string): Promise<void> {

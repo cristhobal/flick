@@ -81,9 +81,39 @@ import { TooltipProvider } from "@/components/ui/tooltip"
       })()
     </script>
     <script is:inline>
+      // Flick TV app (Android TV WebView): 10-foot layout, see src/lib/tv.ts.
+      // The page is laid out 1280 CSS px wide (desktop layout, everything
+      // scaled 1.5x on a 1080p TV) before the first paint.
+      (function() {
+        // VICIO's own apps (the TV app, and the phone app: VicioMobile) carry VICIO's
+        // name, logo and opening; the website stays flick. `?vicio` previews it.
+        var vicio = /FlickTV|VicioMobile/.test(navigator.userAgent) || /[?&](tv|vicio)(=|&|$)/.test(location.search);
+        if (vicio) {
+          document.documentElement.setAttribute("data-vicio", "");
+          document.title = "Vicio";
+          if (!/FlickTV/.test(navigator.userAgent) && !/[?&]tv(=|&|$)/.test(location.search)) {
+            document.write('<script src="/vicio-intro.js"><\/script>');
+          }
+        }
+      })();
+      (function() {
+        // `?tv` previews the TV layout in a desktop browser.
+        if (!/FlickTV/.test(navigator.userAgent) && !/[?&]tv(=|&|$)/.test(location.search)) return;
+        document.documentElement.setAttribute("data-tv", "");
+        var viewport = document.querySelector('meta[name="viewport"]');
+        if (viewport) viewport.setAttribute("content", "width=1280, viewport-fit=cover");
+        // The TV app is called Vicio; its opening paints with the first frame
+        // (public/vicio-intro.js). Nothing of this runs outside the TV layout.
+        document.title = "Vicio";
+        document.write('<script src="/vicio-intro.js"><\/script>');
+      })();
+    </script>
+    <script is:inline>
       (function() {
         try {
           var saved = localStorage.getItem("flick-theme");
+          // TV: dark unless chosen otherwise (the box may report light).
+          if (!saved && document.documentElement.hasAttribute("data-tv")) saved = "dark";
           var isLight = saved
             ? saved === "light"
             : window.matchMedia("(prefers-color-scheme: light)").matches;
