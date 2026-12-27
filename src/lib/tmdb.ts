@@ -1,7 +1,15 @@
 import { TMDB_LOCALES, translateGenre, type Lang } from "@/i18n/translations"
 import { pickTrailer, videoLanguages as videoLanguagesOf, type TMDbVideo } from "@/lib/trailers"
+import { seasonGroups } from "@/lib/season-groups.mjs"
 
 const ACCESS_TOKEN = import.meta.env.PUBLIC_TMDB_TOKEN as string | undefined
+
+declare global {
+  interface Window {
+    /** The home page's answers, asked for by the page's head before any of this loads (layouts/main.astro). */
+    __vicioHome?: { language: string; response: Promise<Response> }
+  }
+}
 
 const BASE_URL = "https://api.themoviedb.org/3"
 export const IMG_URL = "https://image.tmdb.org/t/p"
@@ -70,7 +78,40 @@ function releaseSlot(): void {
   else inFlight--
 }
 
+// The token carries TMDB's API key, which can go in the address. As a header, the browser
+// asks TMDB's permission before each request (a CORS preflight): two round trips for one.
+function signed(endpoint: string, token: string): [string, RequestInit?] {
+  try {
+    const { aud } = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))) as { aud?: unknown }
+    if (typeof aud === "string" && /^[0-9a-f]{32}$/.test(aud)) return [`${BASE_URL}${endpoint}${endpoint.includes("?") ? "&" : "?"}api_key=${aud}`]
+  } catch {
+    // Not that kind of token.
+  }
+  return [`${BASE_URL}${endpoint}`, { headers: { Authorization: `Bearer ${token}` } }]
+}
+
+// ---- What the home page asks before it appears, all in one answer (api/home.js) ----
+const HOME_PATIENCE_MS = 5000
+let homeAnswers: Record<string, unknown> = {}
+
+/** VICIO WEB: gets them. Without them (another host, an error) each one is asked to TMDB. */
+export async function loadHomeAnswers(lang: Lang): Promise<void> {
+  const language = locale(lang)
+  const early = window.__vicioHome
+  window.__vicioHome = undefined
+  try {
+    const request = early?.language === language ? early.response : fetch(`/api/home?language=${language}`)
+    const response = await Promise.race([request, sleep(HOME_PATIENCE_MS)])
+    if (!response?.ok) return
+    const home = (await response.json()) as { answers?: Record<string, unknown> }
+    if (home.answers) homeAnswers = home.answers
+  } catch {
+    // As without them.
+  }
+}
+
 async function apiFetch<T>(endpoint: string, retries = 4): Promise<T> {
+  if (Object.hasOwn(homeAnswers, endpoint)) return homeAnswers[endpoint] as T
   const token = ACCESS_TOKEN?.trim()
   if (!token || token === "undefined" || token === "null") {
     throw new Error("TMDB token missing: PUBLIC_TMDB_TOKEN is not available in this build.")
@@ -79,9 +120,7 @@ async function apiFetch<T>(endpoint: string, retries = 4): Promise<T> {
     await acquireSlot()
     let res: Response
     try {
-      res = await fetch(`${BASE_URL}${endpoint}`, {
-        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      })
+      res = await fetch(...signed(endpoint, token))
     } catch (error) {
       // Network failure — including a 429 on the CORS preflight, which surfaces as
       // a TypeError rather than a response. Back off and retry like a 429.
@@ -448,35 +487,22 @@ export interface TMDbEpisodeGroupSeason {
   episodes: TMDbEpisode[]
 }
 
+/** `namesOnly`: how many seasons there are and their titles, without their episodes. */
 export async function fetchTvEpisodeGroupSeasons(
   id: number,
   expectedEpisodes = 0,
   currentSeasonCount = 0,
   lang: Lang = "en",
-  localizedSeasonNames: Record<number, string> = {}
+  localizedSeasonNames: Record<number, string> = {},
+  namesOnly = false
 ): Promise<TMDbEpisodeGroupSeason[]> {
   try {
     const list = await apiFetch<TMDbEpisodeGroupsResponse>(`/tv/${id}/episode_groups`)
-    const summaries = (list.results || [])
-      .filter((group) => group.group_count > Math.max(1, currentSeasonCount))
-      .sort((a, b) => {
-        const typePriority = (type: number) => {
-          if (type === 7) return 0 // TV
-          if (type === 6) return 1 // Production
-          if (type === 5) return 2 // Story arc
-          if (type === 3) return 3 // DVD
-          return 4
-        }
-        const episodeDeltaA = expectedEpisodes ? Math.abs(a.episode_count - expectedEpisodes) : 0
-        const episodeDeltaB = expectedEpisodes ? Math.abs(b.episode_count - expectedEpisodes) : 0
-        return episodeDeltaA - episodeDeltaB
-          || typePriority(a.type) - typePriority(b.type)
-          || b.group_count - a.group_count
-      })
-
-    for (const summary of summaries.slice(0, 5)) {
+    for (const summary of seasonGroups(list.results, expectedEpisodes, currentSeasonCount)) {
       try {
-        const detail = await apiFetch<TMDbEpisodeGroupDetail>(`/tv/episode_group/${summary.id}?language=${locale(lang)}`)
+        const endpoint = `/tv/episode_group/${summary.id}?language=${locale(lang)}`
+        const outline = namesOnly ? (homeAnswers[`outline ${endpoint}`] as TMDbEpisodeGroupDetail | undefined) : undefined
+        const detail = outline ?? (await apiFetch<TMDbEpisodeGroupDetail>(endpoint))
         const seasons = (detail.groups || [])
           .filter((group) => (group.episodes || []).length > 0)
           .sort((a, b) => a.order - b.order)

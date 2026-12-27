@@ -9,12 +9,14 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import type { Movie, Category } from "@/lib/data"
 import { searchMulti, fetchDetail, fetchTvSeasonEpisodes, fetchTvEpisodeGroupSeasons, mapGenres, type TMDbMovie, type TMDbMovieDetail, type TMDbEpisode } from "@/lib/tmdb"
 import { toMovie, type LibraryUnavailable, type TMDbState } from "@/lib/use-tmdb"
+import { catalogReuse } from "@/lib/catalog-reuse"
 import { useI18n } from "@/i18n/I18nProvider"
 import { startProgressSync } from "@/lib/progress-sync"
 import type { Lang } from "@/i18n/translations"
 
 const VIDEO_API_PREFIX = "/api/local-video/"
-const MATCH_CONCURRENCY = 4
+// Per kind of title. What keeps TMDB happy is the limit every request goes through (tmdb.ts).
+const MATCH_CONCURRENCY = 12
 
 interface LocalMovieEntry { id: string; relPath: string; title: string; year: number }
 interface LocalEpisodeEntry { id: string; relPath: string; season: number; episode: number; title: string }
@@ -31,6 +33,8 @@ interface LocalLibraryResponse {
 
 // While the library can't be reached the app checks again on its own this often.
 const UNAVAILABLE_RETRY_MS = 10_000
+// And while it can, whether a file was added, renamed or removed: the page follows.
+const LIBRARY_CHECK_MS = 3_000
 
 function localVideoUrl(relPath: string): string {
   return `${VIDEO_API_PREFIX}${encodeURIComponent(relPath)}`
@@ -77,19 +81,26 @@ function fallbackTMDbMovie(local: { id: string; title: string; year: number }, m
   }
 }
 
+function releasedIn(item: TMDbMovie, year: number): boolean {
+  return year > 0 && (item.release_date || item.first_air_date || "").startsWith(String(year))
+}
+
 async function findTmdbMatch(title: string, year: number, mediaType: "movie" | "tv", lang: Lang): Promise<TMDbMovie | null> {
   try {
-    const results = await searchMulti(title, 1, lang)
-    const candidates = results.filter((item) => (item.media_type || "movie") === mediaType)
-    if (candidates.length === 0) return null
-    if (year) {
-      const dated = candidates.find((item) => {
-        const date = item.release_date || item.first_air_date || ""
-        return date.startsWith(String(year))
-      })
-      if (dated) return dated
+    const search = async (query: string) =>
+      (await searchMulti(query, 1, lang)).filter((item) => (item.media_type || "movie") === mediaType)
+    const candidates = await search(title)
+    if (candidates.length === 0) {
+      // Words TMDB doesn't have in the title ("Logan Wolverine Latino"): without the last
+      // ones, and then only if the year is that one.
+      const words = title.split(" ")
+      for (let count = words.length - 1; year && count >= Math.max(1, words.length - 2); count--) {
+        const dated = (await search(words.slice(0, count).join(" "))).find((item) => releasedIn(item, year))
+        if (dated) return dated
+      }
+      return null
     }
-    return candidates[0]
+    return candidates.find((item) => releasedIn(item, year)) ?? candidates[0]
   } catch {
     return null
   }
@@ -339,6 +350,10 @@ interface CatalogCache extends BuiltCatalog {
   savedAt: number
 }
 
+/** Titles TMDB didn't know, or didn't answer for. */
+const unmatched = ({ movies, series, anime }: BuiltCatalog) =>
+  [...movies, ...series, ...anime].filter((title) => title.tmdbId <= 0).length
+
 function readCatalogCache(lang: Lang): CatalogCache | null {
   try {
     const cache = JSON.parse(localStorage.getItem(CATALOG_CACHE_KEY) ?? "null") as CatalogCache | null
@@ -354,6 +369,34 @@ function saveCatalogCache(cache: CatalogCache) {
   } catch {
     // Quota or storage disabled: the next start just builds it again.
   }
+}
+
+// The same catalog, kept on the PC for every device (scripts/shared-catalog.mjs): only the
+// first one to open the page after the library changes has to match it against TMDB.
+const SHARED_CATALOG_VERSION = 1
+/** Below this share of titles found, TMDB was failing: not a catalog to give to others. */
+const SHAREABLE_MATCHES = 0.8
+
+const sharedCatalogUrl = (lang: Lang) => `/api/local-catalog?lang=${lang}`
+
+async function readSharedCatalog(lang: Lang): Promise<CatalogCache | null> {
+  try {
+    const response = await fetch(sharedCatalogUrl(lang))
+    if (!response.ok) return null
+    const shared = (await response.json()) as CatalogCache & { version?: number }
+    return shared.version === SHARED_CATALOG_VERSION && shared.lang === lang ? shared : null
+  } catch {
+    return null
+  }
+}
+
+function shareCatalog(cache: CatalogCache) {
+  const titles = cache.movies.length + cache.series.length + cache.anime.length
+  if (titles - unmatched(cache) < titles * SHAREABLE_MATCHES) return
+  fetch(sharedCatalogUrl(cache.lang), {
+    method: "PUT",
+    body: JSON.stringify({ version: SHARED_CATALOG_VERSION, ...cache }),
+  }).catch(() => {})
 }
 
 // The local library has no "trending" concept. This must be ONE stable object, not
@@ -379,6 +422,10 @@ export function useLocalCatalog(): TMDbState {
   const [checking, setChecking] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const fetched = useRef<string | null>(null)
+  /** The catalog on screen. */
+  const current = useRef<CatalogCache | null>(null)
+  /** The library's version, as the PC names it: what it was the last time it was looked at. */
+  const libraryVersion = useRef<string | null>(null)
 
   // The watch history also lives on the PC (progress-sync.ts).
   useEffect(() => startProgressSync(), [])
@@ -411,16 +458,29 @@ export function useLocalCatalog(): TMDbState {
 
     // Last start's catalog, straight away; the check below runs behind it.
     // (A new check in the same language keeps the hero it had.)
-    const cached = readCatalogCache(lang)
-    if (cached) show(cached, sameLang)
-    else if (!sameLang) setLoading(true)
+    const put = (catalog: CatalogCache, keepHero: boolean) => {
+      current.current = catalog
+      show(catalog, keepHero)
+      saveCatalogCache(catalog)
+    }
+    let cached = current.current?.lang === lang ? current.current : readCatalogCache(lang)
+    if (cached && cached !== current.current) {
+      current.current = cached
+      show(cached, sameLang)
+    } else if (!cached && !sameLang) setLoading(true)
     if (attempt > 0) setChecking(true)
 
     ;(async () => {
-      let res: Response
-      try {
-        res = await fetch("/api/local-library")
-      } catch {
+      const asked = fetch("/api/local-library").catch(() => null)
+      // A browser's first time: the catalog another device left on the PC.
+      let shared = cached ? null : await readSharedCatalog(lang)
+      if (cancelled) return
+      if (shared) {
+        cached = shared
+        put(shared, sameLang)
+      }
+      const res = await asked
+      if (!res) {
         // No answer at all: the PC is off, asleep or its server isn't running.
         if (cancelled) return
         setUnavailable({ reason: "server" })
@@ -429,6 +489,7 @@ export function useLocalCatalog(): TMDbState {
         return
       }
       const libraryText = await res.text()
+      libraryVersion.current = res.headers.get("X-Vicio-Library")
       const library: LocalLibraryResponse = JSON.parse(libraryText)
       if (cancelled) return
       setChecking(false)
@@ -438,25 +499,45 @@ export function useLocalCatalog(): TMDbState {
         return
       }
       setUnavailable(null)
-      if (cached && cached.library === libraryText && Date.now() - cached.savedAt < CATALOG_CACHE_MAX_AGE) return
+      const fresh = (cache: CatalogCache) => Date.now() - cache.savedAt < CATALOG_CACHE_MAX_AGE
+      // Any title still without its match is tried again: only those are asked for (below).
+      const upToDate = (cache: CatalogCache) => cache.library === libraryText && fresh(cache) && unmatched(cache) === 0
+      if (cached && upToDate(cached)) return
+      // This device's copy is behind: perhaps another one has already done the work.
+      if (cached && !shared) {
+        shared = await readSharedCatalog(lang)
+        if (cancelled) return
+        if (shared && upToDate(shared)) {
+          put(shared, true)
+          return
+        }
+      }
       if (library.error && library.movies.length === 0 && library.series.length === 0) {
         setError(library.error)
         setLoading(false)
         return
       }
 
+      // A day old, everything is asked for again: TMDB changes too.
+      const base = cached && fresh(cached) ? cached : null
+      const known = catalogReuse(base, localVideoUrl)
+      const movieOf = async (m: LocalMovieEntry, type: Movie["type"]) => known(m) ?? buildMovie(m, type, lang, translate)
+      const showOf = async (s: LocalShowEntry, type: Movie["type"]) => known(s) ?? buildShow(s, type, lang, translate)
       const [moviesBuilt, seriesBuilt, animeMoviesBuilt, animeSeriesBuilt] = await Promise.all([
-        mapWithConcurrency(library.movies, MATCH_CONCURRENCY, (m) => buildMovie(m, "movie", lang, translate)),
-        mapWithConcurrency(library.series, MATCH_CONCURRENCY, (s) => buildShow(s, "series", lang, translate)),
-        mapWithConcurrency(library.animeMovies, MATCH_CONCURRENCY, (m) => buildMovie(m, "anime", lang, translate)),
-        mapWithConcurrency(library.animeSeries, MATCH_CONCURRENCY, (s) => buildShow(s, "anime", lang, translate)),
+        mapWithConcurrency(library.movies, MATCH_CONCURRENCY, (m) => movieOf(m, "movie")),
+        mapWithConcurrency(library.series, MATCH_CONCURRENCY, (s) => showOf(s, "series")),
+        mapWithConcurrency(library.animeMovies, MATCH_CONCURRENCY, (m) => movieOf(m, "anime")),
+        mapWithConcurrency(library.animeSeries, MATCH_CONCURRENCY, (s) => showOf(s, "anime")),
       ])
       if (cancelled) return
 
       const built = { movies: moviesBuilt, series: seriesBuilt, anime: [...animeMoviesBuilt, ...animeSeriesBuilt] }
       // A refresh behind the cached catalog keeps the title on screen as the hero.
-      show(built, Boolean(cached))
-      saveCatalogCache({ ...built, lang, library: libraryText, savedAt: Date.now() })
+      // Nothing new: the unmatched ones still are.
+      if (base?.library === libraryText && unmatched(built) >= unmatched(base)) return
+      const catalog = { ...built, lang, library: libraryText, savedAt: base?.savedAt ?? Date.now() }
+      put(catalog, Boolean(cached))
+      shareCatalog(catalog)
     })().catch((err) => {
       if (cancelled || cached) return
       setError(err instanceof Error ? err.message : translate("tmdb.loadError"))
@@ -467,6 +548,33 @@ export function useLocalCatalog(): TMDbState {
       cancelled = true
     }
   }, [lang, translate, attempt])
+
+  // A file added, renamed or removed shows on every open page within seconds. Not during a
+  // video, which it could disturb: right after it.
+  useEffect(() => {
+    if (unavailable || loading) return
+    let asking = false
+    const look = async () => {
+      const since = libraryVersion.current
+      if (asking || !since || document.hidden || location.pathname.startsWith("/watch/")) return
+      asking = true
+      try {
+        const response = await fetch(`/api/local-library?since=${since}`, { signal: AbortSignal.timeout(8000) })
+        // 204: the same. Anything but an answer (the PC restarting) isn't a change either.
+        if (response.status === 200 && libraryVersion.current === since) setAttempt((n) => n + 1)
+      } catch {
+        // Next time.
+      } finally {
+        asking = false
+      }
+    }
+    const timer = window.setInterval(look, LIBRARY_CHECK_MS)
+    document.addEventListener("visibilitychange", look)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener("visibilitychange", look)
+    }
+  }, [unavailable, loading])
 
   // Unavailable: look again every few seconds, so the app comes back by itself
   // as soon as the disk is plugged in (or the PC wakes up).

@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url"
 import { createHash } from "node:crypto"
 import { spawn } from "node:child_process"
 import { constants as osConstants, homedir, setPriority } from "node:os"
+import { titleFromName } from "./title-from-name.mjs"
 import { attachCastHub, remoteStatus } from "./cast-hub.mjs"
 import { remoteApiMiddleware } from "./remote-api.mjs"
 import { detectLanguage, spanishVariant } from "./subtitle-language.mjs"
@@ -112,13 +113,6 @@ function stripExt(name) {
   return name.slice(0, name.length - extname(name).length)
 }
 
-// "Movie Name (2024)" -> { title: "Movie Name", year: 2024 }
-function parseTitleYear(name) {
-  const match = name.match(/^(.*?)\s*\((\d{4})\)\s*$/)
-  if (match) return { title: match[1].trim(), year: Number(match[2]) }
-  return { title: name.trim(), year: 0 }
-}
-
 // "E12 - Episode Title" -> { episode: 12, title: "Episode Title" }
 // Also handles fractional "special" numbering ("E7.5 - ...") — common for
 // recap/OVA episodes — so E7 and E7.5 stay distinct instead of both collapsing
@@ -215,14 +209,14 @@ async function collectMoviesRecursive(baseDir, dir) {
       const feature = await findBlurayFeature(full)
       if (feature) {
         const relPath = relative(baseDir, feature)
-        const { title, year } = parseTitleYear(basename(dir))
+        const { title, year } = titleFromName(basename(dir))
         movies.push({ id: slugId(relPath), relPath, title: title || basename(dir), year })
       }
     } else if (entry.isDirectory()) {
       movies.push(...(await collectMoviesRecursive(baseDir, full)))
     } else if (entry.isFile() && isVideoFile(entry.name)) {
       const relPath = relative(baseDir, full)
-      const { title, year } = parseTitleYear(stripExt(entry.name))
+      const { title, year } = titleFromName(stripExt(entry.name))
       movies.push({ id: slugId(relPath), relPath, title: title || stripExt(entry.name), year })
     }
   }
@@ -231,7 +225,7 @@ async function collectMoviesRecursive(baseDir, dir) {
 
 // A "show" folder contains either episode files directly, or "Temporada N" subfolders.
 async function collectShow(baseDir, showDir, showName) {
-  const { title, year } = parseTitleYear(showName)
+  const { title, year } = titleFromName(showName)
   const episodes = []
   const entries = await safeReaddir(showDir)
   for (const entry of entries) {
@@ -283,12 +277,13 @@ async function buildLibrary(baseDir) {
   const animeMovies = []
   const animeSeries = []
 
-  const rootEntries = await safeReaddir(baseDir)
+  // Throws if it can't be read: a disk being unplugged isn't an empty library.
+  const rootEntries = await readdir(baseDir, { withFileTypes: true })
   for (const entry of rootEntries) {
     const full = join(baseDir, entry.name)
     if (entry.isFile() && isVideoFile(entry.name)) {
       const relPath = relative(baseDir, full)
-      const { title, year } = parseTitleYear(stripExt(entry.name))
+      const { title, year } = titleFromName(stripExt(entry.name))
       movies.push({ id: slugId(relPath), relPath, title: title || stripExt(entry.name), year })
       continue
     }
@@ -304,7 +299,7 @@ async function buildLibrary(baseDir) {
         const animeLower = animeEntry.name.toLowerCase()
         if (animeEntry.isFile() && isVideoFile(animeEntry.name)) {
           const relPath = relative(baseDir, animeFull)
-          const { title, year } = parseTitleYear(stripExt(animeEntry.name))
+          const { title, year } = titleFromName(stripExt(animeEntry.name))
           animeMovies.push({ id: slugId(relPath), relPath, title: title || stripExt(animeEntry.name), year })
         } else if (animeEntry.isDirectory() && /pel[ií]cula/i.test(animeLower)) {
           animeMovies.push(...(await collectMoviesRecursive(baseDir, animeFull)))
@@ -323,6 +318,28 @@ async function buildLibrary(baseDir) {
   }
 
   return { movies, series, animeMovies, animeSeries }
+}
+
+// The open pages ask every few seconds whether the library changed (use-local-catalog.ts):
+// one look at the disk (some 5 ms) serves all who ask at about the same time.
+const LIBRARY_FRESH_MS = 1000
+let lastLook = null
+
+function currentLibrary(baseDir) {
+  if (lastLook?.baseDir === baseDir && Date.now() - lastLook.at < LIBRARY_FRESH_MS) return lastLook.answer
+  const look = {
+    baseDir,
+    at: Date.now(),
+    answer: buildLibrary(baseDir).then((library) => {
+      const text = JSON.stringify(library)
+      return { text, version: createHash("sha1").update(text).digest("hex").slice(0, 16) }
+    }),
+  }
+  lastLook = look
+  look.answer.catch(() => {
+    if (lastLook === look) lastLook = null
+  })
+  return look.answer
 }
 
 function sendJson(res, status, body) {
@@ -2215,8 +2232,17 @@ export function localMediaDevPlugin() {
           return
         }
         try {
-          const library = await buildLibrary(baseDir)
-          sendJson(res, 200, library)
+          const { text, version } = await currentLibrary(baseDir)
+          res.setHeader("Cache-Control", "no-store")
+          res.setHeader("X-Vicio-Library", version)
+          // `since`: only if it isn't the one the page already has.
+          if (new URL(req.url, "http://localhost").searchParams.get("since") === version) {
+            res.statusCode = 204
+            res.end()
+            return
+          }
+          res.setHeader("Content-Type", "application/json; charset=utf-8")
+          res.end(text)
         } catch (err) {
           sendJson(res, 500, { movies: [], series: [], animeMovies: [], animeSeries: [], error: String(err) })
         }

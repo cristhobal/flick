@@ -26,9 +26,9 @@ let page
 let loads = 0
 
 /** Opens the page at `url`; `pc` is what the PC answers ({ disk } or an Error). */
-async function open(url, { linked, pc = { disk: true }, accept = true, app = false, local = false, home } = {}) {
+async function open(url, { linked, pc = { disk: true }, accept = true, app = false, local = false, home, stored = {} } = {}) {
   const target = new URL(url)
-  const storage = new Map(linked ? [["vicio-pc", linked]] : [])
+  const storage = new Map([...(linked ? [["vicio-pc", linked]] : []), ...Object.entries(stored)])
   page = { went: null, asked: [], confirms: [], storage, pc, listeners: {} }
   const location = {
     get hash() { return target.hash },
@@ -102,6 +102,29 @@ test("al abrir salta aunque ya se haya tocado la página", async () => {
   page.listeners.pointerdown[0]()
   await settle()
   assert.equal(page.went, `https://${PC}/`)
+})
+
+test("si el PC estaba la última vez, espera su respuesta antes de mostrar la web", async () => {
+  mock.timers.reset()
+  mock.timers.enable({ apis: ["setInterval", "setTimeout"] })
+  const state = async (promise) => (await Promise.race([promise.then(() => "web"), settle().then(() => "cargando")]))
+  // A new browser, or the PC wasn't there: straight to the catalog.
+  const fresh = await open(`${WEB}/`, { home: PC, pc: { disk: false } })
+  fresh.startPcLink()
+  assert.equal(await state(fresh.whenStaying()), "web")
+  assert.equal(page.storage.has("vicio-pc-found"), false)
+
+  const found = await open(`${WEB}/`, { home: PC, stored: { "vicio-pc-found": "1" } })
+  found.startPcLink()
+  assert.equal(await state(found.whenStaying()), "cargando")
+  assert.equal(page.went, `https://${PC}/`)
+  assert.equal(page.storage.get("vicio-pc-found"), "1")
+
+  const gone = await open(`${WEB}/`, { home: PC, stored: { "vicio-pc-found": "1" }, pc: new TypeError("Failed to fetch") })
+  gone.startPcLink()
+  await settle()
+  assert.equal(await state(gone.whenStaying()), "web")
+  assert.equal(page.storage.has("vicio-pc-found"), false)
 })
 
 test("un navegador sin vincular nunca busca el PC", async () => {

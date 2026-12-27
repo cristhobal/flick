@@ -18,7 +18,7 @@
     "test:watch-progress": "node --experimental-strip-types --test scripts/watch-progress.test.mjs",
     "test:player-e2e": "node scripts/player-e2e.mjs",
     "test:matroska-layout": "node --test scripts/matroska-layout.test.mjs",
-    "test:vicio-web": "node --test scripts/pc-link.test.mjs scripts/library-status.test.mjs scripts/trailers.test.mjs",
+    "test:vicio-web": "node --test scripts/home-answers.test.mjs scripts/shared-catalog.test.mjs scripts/catalog-reuse.test.mjs scripts/title-from-name.test.mjs scripts/pc-link.test.mjs scripts/library-status.test.mjs scripts/trailers.test.mjs",
     "android:web": "astro build && node scripts/android-web.mjs"
   },
   "dependencies": {

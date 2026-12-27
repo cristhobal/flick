@@ -5,6 +5,18 @@ import { backdropUrl, posterUrl, TV_BACKDROP, type Category, type Movie } from "
 
 const CONCURRENCY = 8
 
+// What a browser's window shows of the home before scrolling, on a large screen.
+const ROWS_IN_SIGHT = 2
+const CARDS_IN_SIGHT = 9
+
+/** The rows, down to the cards in sight when the page opens. */
+export function rowsInSight(rows: Category[]): Category[] {
+  return rows
+    .filter((row) => row.items.length > 0)
+    .slice(0, ROWS_IN_SIGHT)
+    .map((row) => ({ ...row, items: row.items.slice(0, CARDS_IN_SIGHT) }))
+}
+
 export function collectHomeImageUrls(heroes: (Movie | null | undefined)[], rows: Category[]): string[] {
   const urls = new Set<string>()
   const add = (url: string | null) => {

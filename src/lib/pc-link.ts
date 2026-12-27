@@ -15,6 +15,10 @@ const WEB_URL = (import.meta.env.PUBLIC_VICIO_WEB_URL as string | undefined) || 
 const HOME_PC = ((import.meta.env.PUBLIC_VICIO_PC as string | undefined) ?? "").trim().toLowerCase()
 const LINK_KEY = "vicio-pc"
 const UNLINKED = "off"
+/** The PC was there the last time this browser asked. */
+const FOUND_KEY = "vicio-pc-found"
+const HOLD_MS = 1500
+const LEAVING_MS = 8000
 // Only names of a tailnet: a crafted link can't send the browser just anywhere.
 const PC_HOST = /^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/
 // Long: the first time, the browser asks the viewer whether this website may reach
@@ -33,6 +37,34 @@ function linkedPc(): string | null {
   }
   if (host === UNLINKED) return null
   return [host, HOME_PC].find((name) => name && PC_HOST.test(name)) ?? null
+}
+
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+let staying: Promise<void> = Promise.resolve()
+
+/**
+ * Resolves when this page is the one to show. A browser that is about to leave for the PC,
+ * as it did last time, stays on the loading screen instead of flashing the catalog first.
+ */
+export function whenStaying(): Promise<void> {
+  return staying
+}
+
+function wasFound(): boolean {
+  try {
+    return localStorage.getItem(FOUND_KEY) !== null
+  } catch {
+    return false
+  }
+}
+
+function rememberFound(found: boolean) {
+  try {
+    if (found) localStorage.setItem(FOUND_KEY, "1")
+    else localStorage.removeItem(FOUND_KEY)
+  } catch {
+    // Storage disabled: the catalog may show for a moment.
+  }
 }
 
 /** The link in the address (`#pc=…`), taken out of it. `back`: the PC sent the viewer here. */
@@ -73,9 +105,10 @@ export function startPcLink() {
   let asking = false
   // `opening`: the viewer has just arrived (or just told the browser to allow it), so the
   // library is what they are waiting for even if they have started to look around.
-  const ask = async (opening = false) => {
+  /** Whether it leaves for the PC. */
+  const ask = async (opening = false): Promise<boolean> => {
     const host = linkedPc()
-    if (!host || asking || busy()) return
+    if (!host || asking || busy()) return false
     asking = true
     try {
       const response = await fetch(`https://${host}/api/library-status`, {
@@ -83,16 +116,25 @@ export function startPcLink() {
         signal: AbortSignal.timeout(ASK_TIMEOUT_MS),
       })
       const { disk } = (await response.json()) as { disk?: boolean }
-      if (disk === true && !(opening ? watching() : busy())) location.replace(`https://${host}${location.pathname}${location.search}`)
+      rememberFound(disk === true)
+      if (disk !== true || (opening ? watching() : busy())) return false
+      location.replace(`https://${host}${location.pathname}${location.search}`)
+      return true
     } catch {
       // The PC is off, or this device isn't on the tailnet: the catalog, as always.
+      rememberFound(false)
+      return false
     } finally {
       asking = false
     }
   }
 
   // Just sent here by the PC: its disk is gone, no need to ask straight away.
-  if (!back) void ask(true)
+  if (!back) {
+    const held = wasFound()
+    const asked = ask(true)
+    if (held) staying = Promise.race([asked, wait(HOLD_MS)]).then((leaving) => (leaving ? wait(LEAVING_MS) : undefined))
+  }
   document.addEventListener("visibilitychange", () => void ask())
   window.addEventListener("online", () => void ask())
   window.setInterval(() => void ask(), ASK_EVERY_MS)
