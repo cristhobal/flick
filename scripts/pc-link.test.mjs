@@ -26,7 +26,7 @@ let page
 let loads = 0
 
 /** Opens the page at `url`; `pc` is what the PC answers ({ disk } or an Error). */
-async function open(url, { linked, pc = { disk: true }, accept = true, app = false, local = false } = {}) {
+async function open(url, { linked, pc = { disk: true }, accept = true, app = false, local = false, home } = {}) {
   const target = new URL(url)
   const storage = new Map(linked ? [["vicio-pc", linked]] : [])
   page = { went: null, asked: [], confirms: [], storage, pc, listeners: {} }
@@ -39,7 +39,7 @@ async function open(url, { linked, pc = { disk: true }, accept = true, app = fal
   }
   const on = (type, listener) => (page.listeners[type] ??= []).push(listener)
   const define = (name, value) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
-  define("__env", { DEV: false })
+  define("__env", { DEV: false, PUBLIC_VICIO_PC: home })
   define("__VICIO_LOCAL__", local)
   define("__app", app)
   define("location", location)
@@ -67,6 +67,41 @@ async function open(url, { linked, pc = { disk: true }, accept = true, app = fal
 beforeEach(() => {
   mock.timers.reset()
   mock.timers.enable({ apis: ["setInterval"] })
+})
+
+test("la web que conoce el PC lo busca sola, sin enlace ni pregunta propia", async () => {
+  ;(await open(`${WEB}/movie/438631-duna`, { home: PC })).startPcLink()
+  await settle()
+  assert.equal(page.confirms.length, 0)
+  assert.equal(page.went, `https://${PC}/movie/438631-duna`)
+  // Not on the tailnet, or the PC is off: the catalog, as always.
+  ;(await open(`${WEB}/`, { home: PC, pc: new TypeError("Failed to fetch") })).startPcLink()
+  await settle()
+  assert.equal(page.went, null)
+  // Back from the PC because its disk went: nothing to confirm either.
+  ;(await open(`${WEB}/#pc=${PC}&back`, { home: PC })).startPcLink()
+  await settle()
+  assert.deepEqual([page.confirms.length, page.asked.length], [0, 0])
+})
+
+test("#pc=off también vale para el PC de la web, y un vínculo propio manda sobre él", async () => {
+  ;(await open(`${WEB}/#pc=off`, { home: PC })).startPcLink()
+  ;(await open(`${WEB}/`, { home: PC, linked: page.storage.get("vicio-pc") })).startPcLink()
+  await settle()
+  assert.deepEqual(page.asked, [])
+  ;(await open(`${WEB}/`, { home: PC, linked: "otro.tail1111.ts.net" })).startPcLink()
+  await settle()
+  assert.equal(page.went, "https://otro.tail1111.ts.net/")
+  ;(await open(`${WEB}/`, { home: "evil.example.com" })).startPcLink()
+  await settle()
+  assert.deepEqual(page.asked, [])
+})
+
+test("al abrir salta aunque ya se haya tocado la página", async () => {
+  ;(await open(`${WEB}/`, { home: PC })).startPcLink()
+  page.listeners.pointerdown[0]()
+  await settle()
+  assert.equal(page.went, `https://${PC}/`)
 })
 
 test("un navegador sin vincular nunca busca el PC", async () => {
@@ -112,7 +147,8 @@ test("ya vinculado no vuelve a preguntar, y #pc=off lo desvincula", async () => 
   assert.equal(page.went, `https://${PC}/`)
   ;(await open(`${WEB}/#pc=off`, { linked: PC })).startPcLink()
   await settle()
-  assert.equal(page.storage.has("vicio-pc"), false)
+  assert.equal(page.storage.get("vicio-pc"), "off")
+  assert.deepEqual(page.asked, [])
   assert.equal(page.went, null)
 })
 
