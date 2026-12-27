@@ -10,7 +10,7 @@
 // public, and nobody else's browser should go looking for it.
 import { isVicioApp } from "@/lib/tv"
 
-const WEB_URL = (import.meta.env.PUBLIC_VICIO_WEB_URL as string | undefined) || "https://withflick.vercel.app"
+const WEB_URL = (import.meta.env.PUBLIC_VICIO_WEB_URL as string | undefined) || "https://playvicio.vercel.app"
 const LINK_KEY = "vicio-pc"
 // Only names of a tailnet: a crafted link can't send the browser just anywhere.
 const PC_HOST = /^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/

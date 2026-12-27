@@ -18,7 +18,7 @@ Astro और React पर बने आधुनिक अनुभव में
 [![Astro](https://img.shields.io/badge/Astro-6-080808?style=flat-square&logo=astro&logoColor=FAFAFA)](https://astro.build)
 [![React](https://img.shields.io/badge/React-19-080808?style=flat-square&logo=react&logoColor=FAFAFA)](https://react.dev)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.12-080808?style=flat-square&logo=node.js&logoColor=FAFAFA)](https://nodejs.org)
-[![Vercel](https://img.shields.io/badge/Vercel-live-080808?style=flat-square&logo=vercel&logoColor=FAFAFA)](https://withflick.vercel.app/)
+[![Vercel](https://img.shields.io/badge/Vercel-live-080808?style=flat-square&logo=vercel&logoColor=FAFAFA)](https://playvicio.vercel.app/)
 
 <br />
 
@@ -26,7 +26,7 @@ Astro और React पर बने आधुनिक अनुभव में
 
 <br />
 
-**🌐 [लाइव डिप्लॉयमेंट](https://withflick.vercel.app/) — TMDB कैटलॉग और responsive इंटरफ़ेस**
+**🌐 [लाइव डिप्लॉयमेंट](https://playvicio.vercel.app/) — TMDB कैटलॉग और responsive इंटरफ़ेस**
 
 <br />
 

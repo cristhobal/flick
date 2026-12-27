@@ -10,7 +10,7 @@ const PATH = "/api/library-status"
 /** The website's origins: VICIO_WEB_ORIGINS in .env (separated by spaces or commas) or the deployed one. */
 function webOrigins() {
   const configured = (process.env.VICIO_WEB_ORIGINS || "").split(/[\s,]+/).filter(Boolean)
-  return configured.length > 0 ? configured : ["https://withflick.vercel.app"]
+  return configured.length > 0 ? configured : ["https://playvicio.vercel.app"]
 }
 
 /** Connect-style middleware; anything else goes on. */

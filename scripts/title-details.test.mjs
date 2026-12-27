@@ -4,7 +4,7 @@ import { createServer } from "node:http"
 import { test } from "node:test"
 import { handleTitles, parseTitles } from "./title-details.mjs"
 
-async function ask(body, load, path = "/api/titles?language=es-MX&videos=es,en,null") {
+async function ask(body, load, path = "/api/titles?language=es-MX&videos=es-MX,es,en,null") {
   const server = createServer((req, res) => handleTitles(req, res, () => { res.statusCode = 404; res.end() }, load))
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))
   try {

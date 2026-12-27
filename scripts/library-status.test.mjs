@@ -17,7 +17,7 @@ test("dice si el disco está conectado", () => {
 })
 
 test("solo VICIO WEB puede leerlo desde otro origen", () => {
-  assert.equal(ask({ origin: "https://withflick.vercel.app" }).headers["Access-Control-Allow-Origin"], "https://withflick.vercel.app")
+  assert.equal(ask({ origin: "https://playvicio.vercel.app" }).headers["Access-Control-Allow-Origin"], "https://playvicio.vercel.app")
   assert.equal(ask({ origin: "https://otra.example" }).headers["Access-Control-Allow-Origin"], undefined)
   assert.equal(ask({ origin: "https://otra.example", method: "OPTIONS" }).headers["Access-Control-Allow-Private-Network"], undefined)
 })

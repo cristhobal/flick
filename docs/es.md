@@ -18,7 +18,7 @@ Explora películas, series y anime mediante una experiencia construida con Astro
 [![Astro](https://img.shields.io/badge/Astro-6-080808?style=flat-square&logo=astro&logoColor=FAFAFA)](https://astro.build)
 [![React](https://img.shields.io/badge/React-19-080808?style=flat-square&logo=react&logoColor=FAFAFA)](https://react.dev)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.12-080808?style=flat-square&logo=node.js&logoColor=FAFAFA)](https://nodejs.org)
-[![Vercel](https://img.shields.io/badge/Vercel-online-080808?style=flat-square&logo=vercel&logoColor=FAFAFA)](https://withflick.vercel.app/)
+[![Vercel](https://img.shields.io/badge/Vercel-online-080808?style=flat-square&logo=vercel&logoColor=FAFAFA)](https://playvicio.vercel.app/)
 
 <br />
 
@@ -26,7 +26,7 @@ Explora películas, series y anime mediante una experiencia construida con Astro
 
 <br />
 
-**🌐 [Despliegue en vivo](https://withflick.vercel.app/) — catálogo TMDB e interfaz adaptable**
+**🌐 [Despliegue en vivo](https://playvicio.vercel.app/) — catálogo TMDB e interfaz adaptable**
 
 <br />
 
@@ -166,7 +166,7 @@ La web muestra el catálogo de TMDB a todo el mundo. En un navegador vinculado a
    tailscale serve --bg 4321
    ```
 
-2. En cada dispositivo, con Tailscale conectado, abre una vez la web con el nombre de tu PC: `https://withflick.vercel.app/#pc=<pc>.<red>.ts.net`. El navegador puede pedir permiso para acceder a tu red local: acéptalo. `#pc=off` lo desvincula.
+2. En cada dispositivo, con Tailscale conectado, abre una vez la web con el nombre de tu PC: `https://playvicio.vercel.app/#pc=<pc>.<red>.ts.net`. El navegador puede pedir permiso para acceder a tu red local: acéptalo. `#pc=off` lo desvincula.
 
 La dirección se guarda solo en ese navegador; no forma parte de la web ni de este repositorio. Si la web está en otro dominio, define `PUBLIC_VICIO_WEB_URL` y `VICIO_WEB_ORIGINS` (ver `.env.example`).
 

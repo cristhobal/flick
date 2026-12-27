@@ -18,7 +18,7 @@ Parcourez films, séries et anime dans une expérience Astro + React moderne.
 [![Astro](https://img.shields.io/badge/Astro-6-080808?style=flat-square&logo=astro&logoColor=FAFAFA)](https://astro.build)
 [![React](https://img.shields.io/badge/React-19-080808?style=flat-square&logo=react&logoColor=FAFAFA)](https://react.dev)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.12-080808?style=flat-square&logo=node.js&logoColor=FAFAFA)](https://nodejs.org)
-[![Vercel](https://img.shields.io/badge/Vercel-en%20ligne-080808?style=flat-square&logo=vercel&logoColor=FAFAFA)](https://withflick.vercel.app/)
+[![Vercel](https://img.shields.io/badge/Vercel-en%20ligne-080808?style=flat-square&logo=vercel&logoColor=FAFAFA)](https://playvicio.vercel.app/)
 
 <br />
 
@@ -26,7 +26,7 @@ Parcourez films, séries et anime dans une expérience Astro + React moderne.
 
 <br />
 
-**🌐 [Déploiement en ligne](https://withflick.vercel.app/) — catalogue TMDB et interface responsive**
+**🌐 [Déploiement en ligne](https://playvicio.vercel.app/) — catalogue TMDB et interface responsive**
 
 <br />
 

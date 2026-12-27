@@ -2,7 +2,7 @@
 // opening (src/lib/tv-preload.ts). Asking for them one by one from the box took it over
 // 3 s; this PC asks instead and remembers the answers for a while, in memory.
 //
-//   POST /api/titles?language=es-MX&videos=es,en,null   [["movie", 603], ["tv", 1396], …]
+//   POST /api/titles?language=es-MX&videos=es-MX,es,en,null   [["movie", 603], ["tv", 1396], …]
 //
 // Answer: a list in the same order with TMDB's details + credits + videos of each title
 // (null: couldn't get it). The credits come cut down to what a title's page may show.
@@ -75,7 +75,7 @@ export async function handleTitles(req, res, next, ask = askTmdb) {
   const language = url.searchParams.get("language") ?? ""
   const videos = url.searchParams.get("videos") ?? ""
   const titles = req.method === "POST" ? parseTitles(await readBody(req)) : null
-  if (!titles || !/^[a-z]{2}-[A-Z]{2}$/.test(language) || !/^[a-z,]{2,20}$/.test(videos)) {
+  if (!titles || !/^[a-z]{2}-[A-Z]{2}$/.test(language) || !/^[a-zA-Z,-]{2,30}$/.test(videos)) {
     res.statusCode = 400
     return res.end()
   }
