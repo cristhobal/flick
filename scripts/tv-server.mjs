@@ -22,6 +22,7 @@ import { networkInterfaces } from "node:os"
 import { extname, join, normalize, sep } from "node:path"
 import { createRequire } from "node:module"
 import { fileURLToPath } from "node:url"
+import { gzipSync } from "node:zlib"
 
 const root = fileURLToPath(new URL("..", import.meta.url))
 const distDir = join(root, "dist-tv")
@@ -61,7 +62,8 @@ const { handleCastUpgrade } = await import("./cast-hub.mjs")
 const { handleArtwork } = await import("./artwork-pack.mjs")
 const { handleTitles } = await import("./title-details.mjs")
 const { handleLibraryStatus } = await import("./library-status.mjs")
-const middlewares = [handleArtwork, handleTitles, handleLibraryStatus]
+const { sharedCatalog } = await import("./shared-catalog.mjs")
+const middlewares = [handleArtwork, handleTitles, handleLibraryStatus, sharedCatalog()]
 localMediaDevPlugin().configureServer({ middlewares: { use: (fn) => middlewares.push(fn) } })
 
 const TYPES = {
@@ -83,6 +85,19 @@ const TYPES = {
   ".xml": "application/xml",
 }
 
+// The page's code compressed, a third of its size: away from home it goes up this PC's connection.
+const SQUEEZABLE = new Set([".html", ".js", ".mjs", ".css", ".json", ".svg", ".txt", ".xml", ".wasm"])
+/** file → { at: its mtime, body } */
+const squeezed = new Map()
+
+function squeeze(file, at) {
+  const known = squeezed.get(file)
+  if (known?.at === at) return known.body
+  const body = gzipSync(readFileSync(file))
+  squeezed.set(file, { at, body })
+  return body
+}
+
 /** Static files from dist-tv; every other path is a client route → index.html. */
 function serveStatic(req, res) {
   const path = decodeURIComponent(new URL(req.url, "http://tv").pathname)
@@ -102,7 +117,17 @@ function serveStatic(req, res) {
   res.setHeader("Content-Type", TYPES[extname(file)] ?? "application/octet-stream")
   // Bundles are content-hashed: cache them for good; the page itself never.
   res.setHeader("Cache-Control", hashed ? "public, max-age=31536000, immutable" : "no-cache")
-  res.setHeader("Content-Length", statSync(file).size)
+  const { size, mtimeMs } = statSync(file)
+  if (SQUEEZABLE.has(extname(file))) {
+    res.setHeader("Vary", "Accept-Encoding")
+    if (size > 1024 && /\bgzip\b/.test(req.headers["accept-encoding"] ?? "")) {
+      const body = squeeze(file, mtimeMs)
+      res.setHeader("Content-Encoding", "gzip")
+      res.setHeader("Content-Length", body.length)
+      return res.end(req.method === "HEAD" ? undefined : body)
+    }
+  }
+  res.setHeader("Content-Length", size)
   if (req.method === "HEAD") return res.end()
   createReadStream(file).pipe(res)
 }

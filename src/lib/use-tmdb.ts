@@ -18,6 +18,7 @@ import {
   fetchTvEpisodeGroupSeasons,
   mapGenres,
   fetchGenres,
+  loadHomeAnswers,
   searchMulti,
   type TMDbMovie,
   type TMDbMovieDetail,
@@ -399,6 +400,7 @@ export function useTMDB(): TMDbState {
       setLoading(false)
     }
     try {
+      await loadHomeAnswers(lang)
       const genres = await fetchGenres(lang)
       const genreMap: Record<number, string> = {}
       for (const g of genres) genreMap[g.id] = g.name
@@ -472,7 +474,8 @@ export function useTMDB(): TMDbState {
             (detail.seasons || [])
               .filter((season) => season.season_number > 0 && season.name)
               .map((season) => [season.season_number, season.name])
-          )
+          ),
+          true
         )
         if (groupedSeasons.length === 0) return rebuilt
 

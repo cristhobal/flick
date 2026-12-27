@@ -96,6 +96,17 @@ import { TooltipProvider } from "@/components/ui/tooltip"
         } catch (_) {}
       })()
     </script>
+    {/* VICIO WEB: the home page's answers, on their way while its code loads (loadHomeAnswers). */}
+    {!__VICIO_LOCAL__ && (
+      <script is:inline>
+        (function() {
+          var language = { en: "en-US", es: "es-MX", fr: "fr-FR", hi: "hi-IN", zh: "zh-CN" }[document.documentElement.lang]
+          if (!language || !window.fetch) return
+          window.__vicioHome = { language: language, response: fetch("/api/home?language=" + language) }
+          window.__vicioHome.response.catch(function() {})
+        })()
+      </script>
+    )}
     <script is:inline>
       (function() {
         // The apps (TV: VicioTV, phone: VicioMobile) are called Vicio; the website, VICIO WEB.

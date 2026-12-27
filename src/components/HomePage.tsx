@@ -19,9 +19,9 @@ import { useScrollViewport } from "@/lib/scroll-container"
 import { lazyWithReload } from "@/lib/lazy-with-reload"
 import { publishFeatured } from "@/lib/featured-sync"
 import { tvRemote } from "@/lib/remote/tv-remote"
-import { hasWebCatalog, openWebCatalog } from "@/lib/pc-link"
+import { hasWebCatalog, openWebCatalog, whenStaying } from "@/lib/pc-link"
 import { reportVicioProgress, signalVicioReady, takeLaunchPath, whenResting } from "@/lib/tv"
-import { collectHomeImageUrls, collectTvHomeImageUrls, preloadImages } from "@/lib/image-preload"
+import { collectHomeImageUrls, collectTvHomeImageUrls, preloadImages, rowsInSight } from "@/lib/image-preload"
 import { loadArtwork, preloadTvLibrary } from "@/lib/tv-preload"
 
 const SearchPage = lazyWithReload(() => import("@/components/SearchPage"))
@@ -172,9 +172,11 @@ function buildViewAll(
   return undefined
 }
 
-// Production (TMDB) holds the loading screen until the home page's artwork is in;
+// Production holds the loading screen until the home page's artwork in sight is in;
 // local dev shows the page as soon as the local catalog is ready.
 const PRELOAD_HOME_IMAGES = !import.meta.env.DEV
+/** …but not for longer than this: TMDB takes seconds over an image it hadn't at hand. */
+const ARTWORK_PATIENCE_MS = 1500
 
 export default function HomePage() {
   const { lang, t } = useI18n()
@@ -687,22 +689,33 @@ export default function HomePage() {
   useEffect(() => {
     if (!PRELOAD_HOME_IMAGES || loading || error || imagesReady) return
     const controller = new AbortController()
-    const heroes = [tmdbHero, ...scoredHeroCandidates.map(({ item }) => item)]
+    // Picked just after the catalog loads.
+    if (!hero && scoredHeroCandidates.length > 0) return
+    const continueRow = { title: "", items: continueWatchingItems.map(({ movie }) => movie) }
     if (tv) {
       // The TV builds its home, under the opening, as soon as what it opens on is
-      // here: the hero (picked just after the catalog loads), the posters in sight and
-      // TvHome's code. Everything else loads meanwhile (below).
-      if (!hero && scoredHeroCandidates.length > 0) return
-      const continueRow = { title: "", items: continueWatchingItems.map(({ movie }) => movie) }
+      // here: the hero, the posters in sight and TvHome's code. Everything else loads
+      // meanwhile (below).
       const inSight = collectTvHomeImageUrls(hero, [continueRow, ...homeCategories])
       Promise.all([loadArtwork(inSight).then(() => preloadImages(inSight, undefined, controller.signal)), import("@/components/TvHome")])
         .catch(() => {})
         .then(() => { if (!controller.signal.aborted) setImagesReady(true) })
       return () => controller.abort()
     }
-    preloadImages(collectHomeImageUrls(heroes, homeCategories), undefined, controller.signal)
+    const inSight = collectHomeImageUrls([hero], rowsInSight([continueRow, ...homeCategories]))
+    const artwork = Promise.race([
+      preloadImages(inSight, undefined, controller.signal),
+      new Promise((resolve) => window.setTimeout(resolve, ARTWORK_PATIENCE_MS)),
+    ])
+    Promise.all([artwork, whenStaying()])
       .catch(() => {})
-      .then(() => { if (!controller.signal.aborted) setImagesReady(true) })
+      .then(() => {
+        if (controller.signal.aborted) return
+        setImagesReady(true)
+        // The rest of the page's, behind it: they are there by the time anyone scrolls.
+        const heroes = [tmdbHero, ...scoredHeroCandidates.map(({ item }) => item)]
+        void preloadImages(collectHomeImageUrls(heroes, homeCategories))
+      })
     return () => controller.abort()
   }, [loading, error, imagesReady, tmdbHero, scoredHeroCandidates, homeCategories, tv, hero, continueWatchingItems])
 
