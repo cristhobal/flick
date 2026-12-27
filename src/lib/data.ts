@@ -78,7 +78,11 @@ export function stillUrl(path: string | null, size: "w185" | "w300" | "original"
   return `https://image.tmdb.org/t/p/${size}${path}`
 }
 
-export function backdropUrl(path: string | null, size: "w780" | "w1280" | "original" = "w1280"): string | null {
+/** A full-screen backdrop on the TV: exactly the screen's 1920×1080 (TMDB's originals
+ *  are mostly 4K, four times the memory and the decoding for the same picture there). */
+export const TV_BACKDROP = "w1920_and_h1080_bestv2"
+
+export function backdropUrl(path: string | null, size: "w500" | "w780" | "w1280" | typeof TV_BACKDROP | "original" = "w1280"): string | null {
   if (!path) return null
   return `https://image.tmdb.org/t/p/${size}${path}`
 }

@@ -295,11 +295,59 @@ function handle(conn, client, message) {
 
   if (!client.role) return
 
+  // Remote control (scripts/remote-api.mjs): what the TV shows, and its answers to commands.
+  if (client.role === "tv" && (type === "now" || type === "remote-result")) {
+    const tv = tvs.get(client.deviceId)
+    if (!tv || tv.conn !== conn) return
+    if (type === "now") {
+      tv.now = { ...message, type: undefined, receivedAt: Date.now() }
+      return
+    }
+    const pending = remotePending.get(message.id)
+    if (pending && pending.tvId === client.deviceId) {
+      remotePending.delete(message.id)
+      clearTimeout(pending.timer)
+      if (message.now && typeof message.now === "object") tv.now = { ...message.now, receivedAt: Date.now() }
+      pending.resolve({ ok: message.ok !== false, message: typeof message.message === "string" ? message.message : "", now: tv.now ?? null })
+    }
+    return
+  }
+
   if (client.role === "phone") {
     const phoneId = client.deviceId
     const phone = phones.get(phoneId)
     if (type === "devices") {
       conn.send({ type: "devices", list: deviceList(phoneId) })
+      return
+    }
+    if (type === "to-tv") {
+      // "Pasar a la TV": the phone has paused its player; the PC opens the same point on
+      // the TV and answers. The phone can leave the app meanwhile — nothing waits on it.
+      const tvId = cleanId(message.tvId)
+      const reply = (result) => {
+        conn.send({ type: "to-tv-result", id: message.id, ...result })
+        const pending = message.requestId && handoffPending.get(message.requestId)
+        if (pending && pending.phoneId === phoneId) {
+          handoffPending.delete(message.requestId)
+          clearTimeout(pending.timer)
+          pending.resolve(result)
+        }
+      }
+      if (!tvId || !tvs.has(tvId)) return reply({ ok: false, message: "tv-offline" })
+      if (!tokenValid(phoneId, tvId, message.token)) return reply({ ok: false, message: "unpaired" })
+      if (typeof message.relPath !== "string") return reply({ ok: false, message: "bad-value" })
+      moveToTv(tvId, message)
+        .then(reply)
+        .catch((error) => reply({ ok: false, message: error instanceof Error ? error.message : "error" }))
+      return
+    }
+    if (type === "handoff-result") {
+      const pending = handoffPending.get(message.id)
+      if (pending && pending.phoneId === phoneId) {
+        handoffPending.delete(message.id)
+        clearTimeout(pending.timer)
+        pending.resolve({ ok: message.ok === true, message: typeof message.message === "string" ? message.message : "" })
+      }
       return
     }
     if (type === "pair") {
@@ -369,6 +417,125 @@ function handle(conn, client, message) {
     const peer = peerOf(session, client.role)
     if (peer?.sessionId === session.id) peer.conn.send({ ...message, from: client.role, relayedAt: now() })
   }
+}
+
+// ---- remote control (scripts/remote-api.mjs) ----
+//
+// Hermes (or anything else on this PC) drives the TV's player the way its own
+// remote does: the TV applies `remote` commands to the player on screen, so a
+// cast session, if any, follows as it follows the TV remote.
+
+const remotePending = new Map() // id -> { tvId, resolve, timer }
+const REMOTE_TIMEOUT_MS = 8000
+
+/** The TVs connected now, with what each one reported it shows. */
+export function remoteStatus() {
+  return [...tvs.entries()].map(([id, tv]) => ({
+    id,
+    name: tv.name,
+    casting: Boolean(tv.sessionId),
+    now: tv.now ?? null,
+  }))
+}
+
+/** Sends a command to one TV (the only one when tvId is absent) and waits for its answer. */
+export function remoteCommand(tvId, command) {
+  const id = tvId || (tvs.size === 1 ? [...tvs.keys()][0] : null)
+  if (!id) {
+    return Promise.resolve({ ok: false, message: tvs.size === 0 ? "tv-offline" : "several-tvs" })
+  }
+  const tv = tvs.get(id)
+  if (!tv) return Promise.resolve({ ok: false, message: "tv-offline" })
+  const requestId = randomBytes(9).toString("base64url")
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      remotePending.delete(requestId)
+      resolve({ ok: false, message: "tv-timeout", now: tv.now ?? null })
+    }, REMOTE_TIMEOUT_MS)
+    remotePending.set(requestId, { tvId: id, resolve, timer })
+    tv.conn.send({ type: "remote", id: requestId, action: command.action, value: command.value })
+  })
+}
+
+// ---- hand-off to the phone (scripts/remote-api.mjs) ----
+//
+// "Pásalo al celular": the phone app with VICIO open gets what the TV was
+// showing (file, second, tracks) and opens it there. Only phones connected now
+// count — the app keeps the hub connection while it runs.
+
+const handoffPending = new Map() // id -> { phoneId, resolve, timer }
+const HANDOFF_TIMEOUT_MS = 25000
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** Opens a phone's file on the TV at its second, with its tracks, playing or paused as it was. */
+async function moveToTv(tvId, item) {
+  const started = Date.now()
+  const position = Math.max(0, Number(item.position) || 0)
+  const log = (step) => console.log(`[to-tv] ${step} (+${Date.now() - started} ms)`)
+  // The TV opens the file straight at `position` (tv-remote.ts startFor): no seeks, each
+  // of which is a reload of the stream.
+  const opened = await remoteCommand(tvId, { action: "open", value: { relPath: item.relPath, position, playing: item.playing } })
+  log(`open ${opened.ok ? "ok" : opened.message}`)
+  if (!opened.ok) return opened
+  const nowOf = () => tvs.get(tvId)?.now
+  const onFile = () => nowOf()?.relPath === item.relPath && nowOf()?.player
+  for (let i = 0; i < 60 && !onFile(); i++) await sleep(250)
+  if (!onFile()) return { ok: false, message: "tv-open-timeout" }
+  log("player on the file")
+  const near = () => onFile() && Math.abs((Number(nowOf().position) || 0) - position) <= 5
+  for (let i = 0; i < 40 && !near(); i++) await sleep(250)
+  log(`at ${nowOf()?.position}`)
+  // Same tracks as the phone: no-ops on the TV when they already match (prefs are shared).
+  if (Number.isInteger(item.audioIndex)) await remoteCommand(tvId, { action: "audio", value: item.audioIndex })
+  if (item.subtitle === null || Number.isInteger(item.subtitle)) await remoteCommand(tvId, { action: "subtitle", value: item.subtitle })
+  if (!near()) {
+    log("seek (opened elsewhere)")
+    await remoteCommand(tvId, { action: "seek", value: position })
+    for (let i = 0; i < 40 && !near(); i++) await sleep(250)
+  }
+  const answer = await remoteCommand(tvId, { action: item.playing ? "play" : "pause" })
+  const now = answer.now ?? nowOf()
+  log(`done at ${now?.position}`)
+  const ok = now?.relPath === item.relPath && Math.abs((Number(now.position) || 0) - position) <= (item.playing ? 15 : 5)
+  return ok ? { ok: true, message: "", now } : { ok: false, message: "tv-position", now }
+}
+
+/** Asks the phone (the newest, or phoneId) to send what it plays to the TV; resolves when the TV has it. */
+export function phoneToTv(phoneId) {
+  const id = phoneId || phoneList()[0]?.id
+  const phone = id && phones.get(id)
+  if (!phone) return Promise.resolve({ ok: false, message: "phone-offline" })
+  const requestId = randomBytes(9).toString("base64url")
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      handoffPending.delete(requestId)
+      resolve({ ok: false, message: "phone-timeout" })
+    }, 40000)
+    handoffPending.set(requestId, { phoneId: id, resolve, timer })
+    phone.conn.send({ type: "to-tv-request", id: requestId })
+  })
+}
+
+/** The phones connected now (newest first). */
+export function phoneList() {
+  return [...phones.entries()].reverse().map(([id, phone]) => ({ id, name: phone.name }))
+}
+
+/** Sends a hand-off to one phone (the newest when phoneId is absent) and waits for its answer. */
+export function phoneHandoff(phoneId, handoff) {
+  const id = phoneId || phoneList()[0]?.id
+  const phone = id && phones.get(id)
+  if (!phone) return Promise.resolve({ ok: false, message: "phone-offline" })
+  const requestId = randomBytes(9).toString("base64url")
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      handoffPending.delete(requestId)
+      resolve({ ok: false, message: "phone-timeout" })
+    }, HANDOFF_TIMEOUT_MS)
+    handoffPending.set(requestId, { phoneId: id, resolve, timer })
+    phone.conn.send({ type: "handoff", id: requestId, ...handoff })
+  })
 }
 
 /** Handles the upgrade of /api/cast; false for any other request. */

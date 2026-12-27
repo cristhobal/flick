@@ -29,6 +29,8 @@ export interface CastMedia {
   season?: number
   episode?: number
   duration?: number
+  /** A wide picture of it (the episode's still, else the title's backdrop): the phone's remote shows it behind the controls. */
+  image?: string
 }
 
 export type CastAction =

@@ -305,6 +305,15 @@ object Cast {
                 publish()
             }
             "session-resumed" -> publish()
+            "handoff" -> onHandoff(message)
+            // "Pasar a la TV": the PC's answer, and Hermes asking this phone to do it.
+            "to-tv-result" -> listener?.invoke(JSONObject().put("toTvResult", message))
+            "to-tv-request" -> {
+                val page = listener
+                if (page == null) {
+                    send(JSONObject().put("type", "handoff-result").put("id", message.optString("id")).put("ok", false).put("message", "app-closed"))
+                } else page(JSONObject().put("toTvRequest", message))
+            }
             "session-end" -> {
                 if (message.optString("session") != session?.id) return
                 handBack()
@@ -827,6 +836,63 @@ object Cast {
         routePolicy = if (policy == "speaker") "speaker" else "pause"
         prefs.edit().putString("routePolicy", routePolicy).apply()
         publish()
+    }.let { }
+
+    // ================= hand-off from the TV ("pásalo al celular", Hermes) =================
+
+    /**
+     * The hub asks this phone to play what the TV was showing (the TV has paused
+     * already). The page does it (src/lib/remote/tv-remote.ts takeOver) and answers
+     * through [handoffDone]; without a page there is nobody to show it.
+     */
+    private fun onHandoff(message: JSONObject) {
+        val id = message.optString("id")
+        val page = listener
+        if (page == null) {
+            send(JSONObject().put("type", "handoff-result").put("id", id).put("ok", false).put("message", "app-closed"))
+            return
+        }
+        // Casting from this phone: that session ends here (no hand-back — the hand-off carries the exact point).
+        session?.let { s ->
+            if (s.id != null) send(JSONObject().put("type", "session-end").put("session", s.id))
+            endLocal()
+        }
+        Log.i(TAG, "handoff ${message.optString("relPath")} @${message.optDouble("position")}")
+        page(JSONObject().put("handoff", message))
+    }
+
+    /**
+     * Sends what the page plays to a TV (the one asked, else the first paired one
+     * online). The PC does the rest; the answer comes back as `toTvResult`.
+     */
+    fun sendToTv(request: JSONObject) = main.post {
+        val asked = request.optString("tvId").takeIf { it.isNotBlank() }
+        var tvId = asked
+        if (tvId == null) {
+            for (i in 0 until devices.length()) {
+                val device = devices.optJSONObject(i) ?: continue
+                if (device.optBoolean("online") && device.optBoolean("paired") && !device.optBoolean("busy")) {
+                    tvId = device.optString("id")
+                    break
+                }
+            }
+        }
+        val token = tvId?.let { prefs.getString("token:$it", null) }
+        if (tvId == null || token == null || !hubConnected) {
+            val reason = if (!hubConnected) "offline" else if (tvId == null) "no-tv" else "unpaired"
+            listener?.invoke(JSONObject().put("toTvResult", JSONObject().put("id", request.optString("id")).put("ok", false).put("message", reason)))
+            return@post
+        }
+        // A cast from this phone to that TV would fight the hand-off: it ends first.
+        session?.let { s ->
+            if (s.id != null) send(JSONObject().put("type", "session-end").put("session", s.id))
+            endLocal()
+        }
+        send(JSONObject(request.toString()).put("type", "to-tv").put("tvId", tvId).put("token", token))
+    }.let { }
+
+    fun handoffDone(result: JSONObject) = main.post {
+        send(result.put("type", "handoff-result"))
     }.let { }
 
     /** The page's own player takes over where the TV is. */

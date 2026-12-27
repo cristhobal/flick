@@ -43,7 +43,13 @@ class MobileActivity : ComponentActivity() {
     private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
     private var server: String? = null
     /** This screen's channel for cast updates; a newer screen replaces it (see onDestroy). */
-    private val castListener: (JSONObject) -> Unit = { detail -> runOnUiThread { dispatch(detail) } }
+    private val castListener: (JSONObject) -> Unit = { detail ->
+        runOnUiThread {
+            dispatch(detail)
+            // Sent to the TV from the floating window: the window goes away, the TV has it.
+            if (inPipMode && detail.optJSONObject("toTvResult")?.optBoolean("ok") == true) moveTaskToBack(true)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -86,6 +92,9 @@ class MobileActivity : ComponentActivity() {
                     exitFullscreen()
                 }
                 webView.canGoBack() -> webView.goBack()
+                // Leaving the app with Back while a movie plays: it stays in the floating window.
+                pipEligible && packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) &&
+                    runCatching { enterPictureInPictureMode(pipParams()) }.getOrDefault(false) -> Unit
                 else -> finish()
             }
         }
@@ -94,6 +103,7 @@ class MobileActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        leftPip = false
         // The latest state, in case anything was missed while in the background.
         Cast.listener = castListener
         if (::webView.isInitialized) dispatch(JSONObject().put("snapshot", Cast.snapshot()))
@@ -153,6 +163,11 @@ class MobileActivity : ComponentActivity() {
                 }
 
                 override fun onHideCustomView() = exitFullscreen()
+
+                // No grey "play" poster on <video> elements while they load: black, and
+                // the page's own loader (as in the TV app).
+                override fun getDefaultVideoPoster(): android.graphics.Bitmap =
+                    android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888)
             }
             addJavascriptInterface(Bridge(), "VicioCast")
             addJavascriptInterface(AppBridge(), "VicioApp")
@@ -188,6 +203,142 @@ class MobileActivity : ComponentActivity() {
     private inner class AppBridge {
         @JavascriptInterface
         fun introShown() = runOnUiThread { hideSplash() }
+
+        /**
+         * Something is being watched (src/lib/keep-awake.ts): the screen stays on and at
+         * its brightness — Android neither dims it nor turns it off while the flag is set.
+         */
+        @JavascriptInterface
+        fun keepAwake(on: Boolean) = runOnUiThread {
+            if (on) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+
+        /**
+         * The player (src/lib/pip.ts): whether leaving the app now should leave the
+         * movie in a floating window (playing, fullscreen or not), and the picture's shape.
+         */
+        @JavascriptInterface
+        fun pip(eligible: Boolean, playing: Boolean, width: Int, height: Int) = runOnUiThread {
+            pipEligible = eligible
+            pipPlaying = playing
+            if (width > 0 && height > 0) pipAspect = android.util.Rational(width, height)
+            updatePipParams()
+        }
+    }
+
+    // ---- Picture-in-picture: the movie keeps playing in a floating window ----
+
+    private var pipEligible = false
+    private var pipPlaying = false
+    private var pipAspect = android.util.Rational(16, 9)
+    private var pipReceiver: android.content.BroadcastReceiver? = null
+
+    private fun pipParams(): android.app.PictureInPictureParams {
+        // Always a 16:9 window, whatever the movie's shape (a 2.39:1 film made a thin
+        // strip of it): wider pictures get black bars inside it, as on a TV.
+        val aspect = android.util.Rational(16, 9)
+        val playing = pipPlaying
+        val action = android.app.RemoteAction(
+            android.graphics.drawable.Icon.createWithResource(this, if (playing) R.drawable.ic_pip_pause else R.drawable.ic_pip_play),
+            getString(if (playing) R.string.pip_pause else R.string.pip_play),
+            getString(if (playing) R.string.pip_pause else R.string.pip_play),
+            android.app.PendingIntent.getBroadcast(
+                this,
+                if (playing) 1 else 2,
+                android.content.Intent(PIP_ACTION).setPackage(packageName).putExtra("action", if (playing) "pause" else "play"),
+                android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,
+            ),
+        )
+        val toTv = android.app.RemoteAction(
+            android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_pip_tv),
+            getString(R.string.pip_to_tv),
+            getString(R.string.pip_to_tv),
+            android.app.PendingIntent.getBroadcast(
+                this,
+                3,
+                android.content.Intent(PIP_ACTION).setPackage(packageName).putExtra("action", "to-tv"),
+                android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,
+            ),
+        )
+        val builder = android.app.PictureInPictureParams.Builder()
+            .setAspectRatio(aspect)
+            .setActions(listOf(action, toTv))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            // Swiping home goes straight into the window, with the system's animation.
+            builder.setAutoEnterEnabled(pipEligible).setSeamlessResizeEnabled(true)
+        }
+        return builder.build()
+    }
+
+    private fun updatePipParams() {
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
+        runCatching { setPictureInPictureParams(pipParams()) }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        // Before Android 12 the app asks for the window itself as the user leaves.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && pipEligible &&
+            packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+        ) {
+            runCatching { enterPictureInPictureMode(pipParams()) }
+        }
+    }
+
+    private var inPipMode = false
+    /** Out of the window but not back on screen yet: either expanding (onResume follows) or closed with its ✕ (onStop does). */
+    private var leftPip = false
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: android.content.res.Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        inPipMode = isInPictureInPictureMode
+        if (isInPictureInPictureMode) {
+            leftPip = false
+            val receiver = object : android.content.BroadcastReceiver() {
+                override fun onReceive(context: android.content.Context, intent: android.content.Intent) {
+                    val action = intent.getStringExtra("action") ?: return
+                    dispatchPip("vicio-pip-action", JSONObject().put("action", action))
+                }
+            }
+            pipReceiver = receiver
+            androidx.core.content.ContextCompat.registerReceiver(
+                this, receiver, android.content.IntentFilter(PIP_ACTION), androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+        } else {
+            pipReceiver?.let { runCatching { unregisterReceiver(it) } }
+            pipReceiver = null
+            if (lifecycle.currentState == androidx.lifecycle.Lifecycle.State.CREATED) pauseClosedPip(close = true)
+            else leftPip = true
+        }
+        dispatchPip("vicio-pip", JSONObject().put("on", isInPictureInPictureMode))
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Still in the window (the screen went off): pause only. Out of it without coming
+        // back on screen: it was closed with its ✕.
+        if (leftPip) pauseClosedPip(close = true)
+        else if (inPipMode) pauseClosedPip(close = false)
+    }
+
+    /**
+     * The window was closed with its ✕: the movie stops there instead of playing on,
+     * unseen, and the app closes with it (as other video apps do). The page gets a
+     * moment to pause and save where it was first.
+     */
+    private var closing = false
+    private fun pauseClosedPip(close: Boolean) {
+        leftPip = false
+        dispatchPip("vicio-pip-action", JSONObject().put("action", "pause"))
+        if (!close || closing) return
+        closing = true
+        root.postDelayed({ if (!isFinishing) finishAndRemoveTask() }, 700)
+    }
+
+    private fun dispatchPip(event: String, detail: JSONObject) {
+        if (!::webView.isInitialized) return
+        webView.evaluateJavascript("window.dispatchEvent(new CustomEvent('$event',{detail:$detail}))", null)
     }
 
     private fun exitFullscreen() {
@@ -267,9 +418,20 @@ class MobileActivity : ComponentActivity() {
 
         @JavascriptInterface
         fun setRoutePolicy(policy: String) = Cast.setRoutePolicy(policy)
+
+        @JavascriptInterface
+        fun sendToTv(request: String) {
+            runCatching { JSONObject(request) }.getOrNull()?.let(Cast::sendToTv)
+        }
+
+        @JavascriptInterface
+        fun handoffDone(result: String) {
+            runCatching { JSONObject(result) }.getOrNull()?.let(Cast::handoffDone)
+        }
     }
 
     private companion object {
+        const val PIP_ACTION = "dev.flick.mobile.PIP_ACTION"
         const val TAG = "VicioMobile"
         val BACKGROUND = Color.rgb(0x09, 0x09, 0x0B)
     }

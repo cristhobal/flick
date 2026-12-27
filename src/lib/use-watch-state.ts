@@ -12,15 +12,26 @@ const IDLE: WatchState = {
   ratio: 0,
 }
 
+// One listener of each for every card on screen (over a hundred), not one per card.
+const listeners = new Set<() => void>()
+const notify = () => {
+  for (const listener of [...listeners]) listener()
+}
+
 function subscribe(onChange: () => void) {
   if (typeof window === "undefined") return () => {}
-  window.addEventListener(WATCH_PROGRESS_EVENT, onChange)
-  window.addEventListener("storage", onChange)
-  window.addEventListener("focus", onChange)
+  if (listeners.size === 0) {
+    window.addEventListener(WATCH_PROGRESS_EVENT, notify)
+    window.addEventListener("storage", notify)
+    window.addEventListener("focus", notify)
+  }
+  listeners.add(onChange)
   return () => {
-    window.removeEventListener(WATCH_PROGRESS_EVENT, onChange)
-    window.removeEventListener("storage", onChange)
-    window.removeEventListener("focus", onChange)
+    listeners.delete(onChange)
+    if (listeners.size > 0) return
+    window.removeEventListener(WATCH_PROGRESS_EVENT, notify)
+    window.removeEventListener("storage", notify)
+    window.removeEventListener("focus", notify)
   }
 }
 

@@ -6,7 +6,7 @@
 // the text field itself, where it still works (and voice typing with it).
 import { useEffect, useRef } from "react"
 import { ArrowLeft, Delete, Search, Space, X } from "lucide-react"
-import MovieCard from "@/components/MovieCard"
+import TvPosterGrid from "@/components/TvPosterGrid"
 import { Skeleton } from "@/components/ui/skeleton"
 import type { Movie } from "@/lib/data"
 import { useI18n } from "@/i18n/I18nProvider"
@@ -136,11 +136,7 @@ export default function TvSearch({ query, onQueryChange, results, isLoading, onC
             {suggestedRows.map((row) => (
               <section key={row.title} className="mt-9">
                 <h2 className="mb-4 text-[1.3rem] font-bold tracking-tight text-white">{row.title}</h2>
-                <div className="grid grid-cols-4 gap-x-6 gap-y-7">
-                  {row.items.map((movie, i) => (
-                    <MovieCard key={movie.id} movie={movie} onPlay={onPlay} onDetails={onDetails} index={i} />
-                  ))}
-                </div>
+                <TvPosterGrid items={row.items} columns={4} onPlay={onPlay} onDetails={onDetails} />
               </section>
             ))}
           </div>
@@ -159,11 +155,7 @@ export default function TvSearch({ query, onQueryChange, results, isLoading, onC
                 query,
               })}
             </p>
-            <div className="grid grid-cols-4 gap-x-6 gap-y-7">
-              {results.map((movie, i) => (
-                <MovieCard key={movie.id} movie={movie} onPlay={onPlay} onDetails={onDetails} index={i} />
-              ))}
-            </div>
+            <TvPosterGrid items={results} columns={4} onPlay={onPlay} onDetails={onDetails} />
           </>
         )}
       </main>

@@ -5,13 +5,14 @@
 // below it, the season tabs with a row of episodes, the cast and similar titles.
 // MovieDetailPage computes everything (TMDB credits, seasons, episodes…) and hands
 // it over: this is only the TV layout.
-import { useEffect, useRef } from "react"
+import { memo, startTransition, useEffect, useRef, useState } from "react"
 import { Check, ListVideo, Play, Star, User } from "lucide-react"
-import MovieCard from "@/components/MovieCard"
+import TvHalo from "@/components/TvHalo"
+import TvPoster from "@/components/TvPoster"
 import { Skeleton } from "@/components/ui/skeleton"
 import type { Movie } from "@/lib/data"
 import { backdropUrl, isPlayableMovie, posterUrl, tmdbMediaType } from "@/lib/data"
-import { IMG_URL } from "@/lib/tmdb"
+import { castPhoto } from "@/lib/tv-preload"
 import type { TMDbCast } from "@/lib/tmdb"
 import { useI18n } from "@/i18n/I18nProvider"
 import { displayLanguage, translateGenres } from "@/i18n/translations"
@@ -38,10 +39,11 @@ export interface TvDetailProps {
   onActorClick?: (id: number, name: string) => void
 }
 
-function EpisodeTile({ episode, onPlay, onOpen }: { episode: Movie; onPlay: (movie: Movie) => void; onOpen: (movie: Movie) => void }) {
+const EpisodeTile = memo(function EpisodeTile({ episode, onPlay, onOpen }: { episode: Movie; onPlay: (movie: Movie) => void; onOpen: (movie: Movie) => void }) {
   const { t } = useI18n()
   const watch = useWatchState(episode.id)
-  const still = backdropUrl(episode.stillPath ?? episode.backdropPath, "w780")
+  // Some 400 pixels wide on the screen.
+  const still = backdropUrl(episode.stillPath ?? episode.backdropPath, "w500")
   const playable = isPlayableMovie(episode)
   return (
     <button
@@ -80,7 +82,7 @@ function EpisodeTile({ episode, onPlay, onOpen }: { episode: Movie; onPlay: (mov
       </div>
     </button>
   )
-}
+})
 
 export default function TvDetail({
   movie,
@@ -120,6 +122,16 @@ export default function TvDetail({
     if (firstRef.current) focusElement(firstRef.current)
   }, [movie.id])
 
+  // What's below the first view is built right after it: opening a title shows the
+  // title at once instead of waiting for its episodes, cast and related ones too.
+  const [below, setBelow] = useState(false)
+  useEffect(() => {
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => startTransition(() => setBelow(true)))
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [])
+
   const toEpisodes = () => {
     const first = episodesRef.current?.querySelector<HTMLElement>(".tv-episode, [data-tv-season]")
     if (first) focusElement(first)
@@ -132,14 +144,20 @@ export default function TvDetail({
         {backdrop && (
           <img src={backdrop} alt="" decoding="async" className="tv-backdrop-in absolute top-0 right-0 h-full w-[78%] object-cover" />
         )}
+        {/* Its left edge melts into the page: the page's colour over it, not a mask on it
+            (the same picture; a mask is one more full-screen pass on every frame). */}
+        <div className="absolute top-0 right-0 h-full w-[78%] bg-[linear-gradient(90deg,var(--color-black)_0%,transparent_30%)]" />
         <div className="absolute inset-0 bg-[linear-gradient(90deg,var(--background)_0%,var(--background)_20%,color-mix(in_oklab,var(--background)_88%,transparent)_36%,color-mix(in_oklab,var(--background)_30%,transparent)_62%,color-mix(in_oklab,var(--background)_0%,transparent)_85%)]" />
         <div className="absolute inset-0 bg-[linear-gradient(0deg,var(--background)_0%,color-mix(in_oklab,var(--background)_70%,transparent)_22%,color-mix(in_oklab,var(--background)_0%,transparent)_50%)]" />
 
-        <div className="tv-billboard-in absolute inset-y-0 left-0 flex w-[42rem] flex-col justify-end pt-[3rem] pb-[3.4rem] pl-[3.4rem]">
+        {/* Nothing shrinks: a two-line title takes the free space above instead of being cut. */}
+        <div className="tv-billboard-in absolute inset-y-0 left-0 flex w-[42rem] flex-col justify-end *:shrink-0 pt-[3rem] pb-[3.4rem] pl-[3.4rem]">
           {genres.length > 0 && (
             <p className="mb-3 text-[0.92rem] font-semibold tracking-[0.14em] text-white/60 uppercase">{genres.join(" · ")}</p>
           )}
-          <h1 className="line-clamp-2 text-[3.3rem] leading-[1.04] font-extrabold tracking-[-0.025em] text-balance text-white drop-shadow-lg">
+          {/* The clamp clips at the lines, tighter than the letters: room for the g and the É,
+              but not enough to show the top of a third line. */}
+          <h1 className="-mt-[0.1em] -mb-[0.07em] line-clamp-2 pt-[0.1em] pb-[0.07em] text-[3.3rem] leading-[1.06] font-extrabold tracking-[-0.025em] text-balance text-white drop-shadow-lg">
             {movie.title}
           </h1>
           {originalTitle && <p className="mt-2 line-clamp-1 text-[1.05rem] text-neutral-400">{originalTitle}</p>}
@@ -185,7 +203,7 @@ export default function TvDetail({
                 ref={firstRef}
                 data-tv-fill
                 onClick={() => onPlay(playMovie)}
-                className="flex h-[3.1rem] items-center gap-3 rounded-xl bg-white/15 px-7 text-[1.12rem] font-semibold text-white backdrop-blur-sm focus-visible:bg-white focus-visible:text-black"
+                className="flex h-[3.1rem] items-center gap-3 rounded-xl bg-white/15 px-7 text-[1.12rem] font-semibold text-white focus-visible:bg-white focus-visible:text-black"
               >
                 <Play className="size-[1.25rem] fill-current" />
                 {watch.inProgress ? t("common.resume") : t("common.play")}
@@ -196,7 +214,7 @@ export default function TvDetail({
                 ref={canPlay ? undefined : firstRef}
                 data-tv-fill
                 onClick={toEpisodes}
-                className="flex h-[3.1rem] items-center gap-3 rounded-xl bg-white/15 px-7 text-[1.12rem] font-semibold text-white backdrop-blur-sm focus-visible:bg-white focus-visible:text-black"
+                className="flex h-[3.1rem] items-center gap-3 rounded-xl bg-white/15 px-7 text-[1.12rem] font-semibold text-white focus-visible:bg-white focus-visible:text-black"
               >
                 <ListVideo className="size-[1.25rem]" />
                 {t("details.episodes")}
@@ -208,7 +226,7 @@ export default function TvDetail({
 
       {/* ── Below, one section per screen stop (tv.ts lines each one up at the top) ── */}
       <div className="flex flex-col pb-[45vh] pl-[3.4rem]">
-        {hasEpisodes && (
+        {below && hasEpisodes && (
           <section ref={episodesRef} data-tv-section className="tv-detail-section">
             <h2 className="tv-section-title">{t("details.episodes")}</h2>
             {seasons.length > 1 && (
@@ -244,7 +262,7 @@ export default function TvDetail({
           </section>
         )}
 
-        {cast.length > 0 && (
+        {below && cast.length > 0 && (
           <section data-tv-section className="tv-detail-section">
             <h2 className="tv-section-title">{t("details.cast")}</h2>
             <div data-tv-row className="hide-scrollbar -mx-3 -my-3 flex gap-7 overflow-x-auto px-3 py-3 pr-10">
@@ -255,13 +273,14 @@ export default function TvDetail({
           </section>
         )}
 
-        {related.length > 0 && (
+        {below && related.length > 0 && (
           <section data-tv-section className="tv-detail-section">
             <h2 className="tv-section-title">{relatedTitle}</h2>
-            <div data-tv-row className="hide-scrollbar flex gap-5 overflow-x-auto pr-10">
+            <div data-tv-row data-tv-halo-host className="hide-scrollbar relative flex gap-5 overflow-x-auto pr-10">
+              <TvHalo />
               {related.map((item, i) => (
                 <div key={`${item.type}-${item.tmdbId}-${item.id}`} className="w-[11rem] shrink-0">
-                  <MovieCard movie={item} onPlay={onPlay} onDetails={onMovieClick} index={i} />
+                  <TvPoster movie={item} onPlay={onPlay} onDetails={onMovieClick} index={i} />
                 </div>
               ))}
             </div>
@@ -273,8 +292,8 @@ export default function TvDetail({
 }
 
 /** An actor: round photo, name and role, with room around it. */
-function CastTile({ actor, onActorClick }: { actor: TMDbCast; onActorClick?: (id: number, name: string) => void }) {
-  const photo = actor.profile_path ? `${IMG_URL}/w185${actor.profile_path}` : null
+const CastTile = memo(function CastTile({ actor, onActorClick }: { actor: TMDbCast; onActorClick?: (id: number, name: string) => void }) {
+  const photo = actor.profile_path ? castPhoto(actor.profile_path) : null
   return (
     <button
       data-tv-fill
@@ -290,4 +309,4 @@ function CastTile({ actor, onActorClick }: { actor: TMDbCast; onActorClick?: (id
       </span>
     </button>
   )
-}
+})

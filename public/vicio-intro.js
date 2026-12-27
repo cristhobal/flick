@@ -1,5 +1,5 @@
 /*
- * VICIO — the apps' opening (the TV app and the phone app, see layouts/main.astro).
+ * VICIO — the opening of the website and the apps (TV and phone, see layouts/main.astro).
  *
  * White on the app's background (zinc-950, the shadcn theme's --background). It paints with the page's
  * first frame, over the app while it starts underneath; its first frame is the
@@ -15,7 +15,8 @@
  *           I-C-I-O rise through the baseline, grey
  *   1.40 s  the white starts filling the name from the V through I-C-I-O: it is
  *           the loading bar. While the app loads it keeps advancing (slower and
- *           slower, never reaching the end on its own); once the app is ready
+ *           slower, never reaching the end on its own; on the TV, as far as the
+ *           app has really loaded); once the app is ready
  *           (vicio:ready) it fills the rest, and only full does the name fly at
  *           the viewer, filling the screen and past it, and the black opens on
  *           the app — its first screen already painted, artwork included.
@@ -25,7 +26,35 @@
  */
 (function () {
   var root = document.documentElement
-  if (!root.hasAttribute("data-vicio") && !root.hasAttribute("data-tv")) return
+
+  // The TV app draws this same opening itself (Opening.kt), smooth whatever the page is
+  // doing: the page only tells it how the loading goes. #vicio-intro stays while it's on,
+  // for those who wait for it (tv.ts, TvHome).
+  var app = window.FlickTV
+  if (app && app.openingActive) {
+    if (!app.openingActive()) return
+    var held = document.createElement("div")
+    held.id = "vicio-intro"
+    held.hidden = true
+    root.appendChild(held)
+    var told = 0
+    var telling = setInterval(function () {
+      var loaded = window.__vicioProgress
+      if (typeof loaded === "number" && loaded !== told) app.openingProgress((told = loaded))
+    }, 100)
+    var done = function () {
+      clearInterval(telling)
+      app.openingReady()
+    }
+    if (window.__vicioReady) done()
+    else window.addEventListener("vicio:ready", done, { once: true })
+    window.__vicioOpened = function () {
+      clearInterval(telling)
+      held.remove()
+    }
+    return
+  }
+
   try {
     if (sessionStorage.getItem("vicio-intro")) return
     sessionStorage.setItem("vicio-intro", "1")
@@ -147,9 +176,19 @@
     spread.style.transform = "scaleX(" + to + ")"
   }
   // While the app loads: always forward, slower and slower (never full by itself).
+  // The TV app tells how much it has loaded (__vicioProgress, src/lib/tv-preload.ts):
+  // the name fills with that; the time only starts it.
+  var onTv = root.hasAttribute("data-tv")
   function advance() {
     var t = Date.now() - start - FILL_AT
-    setFill(FILL_CAP * (1 - Math.exp(-t / FILL_TAU)), FILL_TICK, "linear")
+    var to = FILL_CAP * (1 - Math.exp(-t / FILL_TAU))
+    if (onTv) {
+      var loaded = window.__vicioProgress
+      to = Math.min(to, 0.25)
+      if (typeof loaded === "number") to = Math.max(to, FILL_CAP * loaded)
+      to = Math.max(to, fill)
+    }
+    setFill(to, FILL_TICK, "linear")
   }
   // The app is ready: the rest fills, then the name flies at the viewer.
   function finish() {

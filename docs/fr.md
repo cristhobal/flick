@@ -3,8 +3,8 @@
 <br />
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://img.shields.io/badge/flick-Plateforme%20de%20Streaming%20Personnelle-FAFAFA?style=for-the-badge&logo=astro&logoColor=080808&labelColor=FAFAFA">
-  <img alt="flick" src="https://img.shields.io/badge/flick-Plateforme%20de%20Streaming%20Personnelle-080808?style=for-the-badge&logo=astro&logoColor=FAFAFA&labelColor=080808">
+  <source media="(prefers-color-scheme: dark)" srcset="https://img.shields.io/badge/VICIO%20WEB-Plateforme%20de%20Streaming%20Personnelle-FAFAFA?style=for-the-badge&logo=astro&logoColor=080808&labelColor=FAFAFA">
+  <img alt="VICIO WEB" src="https://img.shields.io/badge/VICIO%20WEB-Plateforme%20de%20Streaming%20Personnelle-080808?style=for-the-badge&logo=astro&logoColor=FAFAFA&labelColor=080808">
 </picture>
 
 <br />
@@ -36,7 +36,7 @@ Parcourez films, séries et anime dans une expérience Astro + React moderne.
 
 ## Aperçu
 
-**Flick** propose deux sources de données dans la même interface :
+**VICIO WEB** propose deux sources de données dans la même interface :
 
 - **Mode TMDB** pour le catalogue, la recherche, les métadonnées, les acteurs, les images et les bandes-annonces disponibles.
 - **Mode local** pour analyser et lire les médias stockés dans `F:\Peliculas`, y compris les films, séries, anime, pistes audio et sous-titres.
@@ -109,7 +109,7 @@ DATA_SOURCE=tmdb
 
 ### TMDB
 
-Le catalogue est chargé dans le navigateur. Le bouton de lecture n'est affiché que lorsqu'une véritable bande-annonce existe ; sinon, Flick présente uniquement les informations du titre.
+Le catalogue est chargé dans le navigateur. Le bouton de lecture n'est affiché que lorsqu'une véritable bande-annonce existe ; sinon, VICIO WEB présente uniquement les informations du titre.
 
 Pour Vercel :
 
@@ -179,4 +179,4 @@ pnpm build
 
 ## Avertissement
 
-Flick est une interface multimédia personnelle. Les métadonnées et images sont fournies par TMDB. Le projet n'est ni approuvé ni certifié par TMDB. Chaque utilisateur est responsable des médias qu'il héberge et lit localement.
+VICIO WEB est une interface multimédia personnelle. Les métadonnées et images sont fournies par TMDB. Le projet n'est ni approuvé ni certifié par TMDB. Chaque utilisateur est responsable des médias qu'il héberge et lit localement.

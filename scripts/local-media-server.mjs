@@ -8,7 +8,10 @@ import { fileURLToPath } from "node:url"
 import { createHash } from "node:crypto"
 import { spawn } from "node:child_process"
 import { constants as osConstants, homedir, setPriority } from "node:os"
-import { attachCastHub } from "./cast-hub.mjs"
+import { attachCastHub, remoteStatus } from "./cast-hub.mjs"
+import { remoteApiMiddleware } from "./remote-api.mjs"
+import { detectLanguage, spanishVariant } from "./subtitle-language.mjs"
+import { sampleMatroskaSubtitles } from "./matroska-subtitle-sample.mjs"
 import { cachedMatroskaAttachments, cachedMatroskaLayout, fontNameTableBytes, readFileRange } from "./matroska-layout.mjs"
 
 // Includes the MPEG-TS family (.m2ts/.mts/.ts — Blu-ray remuxes and camcorder
@@ -461,7 +464,7 @@ function probeRaw(filePath) {
   const promise = runCapture("ffprobe", [
     "-v", "error",
     "-show_entries",
-    "stream=index,codec_type,codec_name,profile,level,channels,pix_fmt,field_order,color_transfer,width,height,avg_frame_rate:stream_tags=language,title,filename,mimetype:stream_disposition=default,forced,hearing_impaired,attached_pic",
+    "stream=index,codec_type,codec_name,profile,level,channels,pix_fmt,field_order,color_transfer,width,height,avg_frame_rate:stream_tags=language,title,filename,mimetype,NUMBER_OF_FRAMES,NUMBER_OF_FRAMES-eng:stream_disposition=default,forced,hearing_impaired,attached_pic",
     "-show_entries", "format=duration,start_time,bit_rate",
     "-show_chapters",
     "-of", "json",
@@ -539,6 +542,336 @@ function channelLabel(channels) {
   return channels ? `${channels}ch` : ""
 }
 
+// Lines per subtitle stream (ffprobe stream index -> count), to tell a full subtitle
+// from a forced (signs-only) one that the file doesn't label as forced — Dune (2021)
+// ships two untagged Spanish tracks, the DEFAULT one with 134 lines, the other with
+// 2676. Matroska carries the count in its statistics tags (already in the probe);
+// MP4/MOV count it from the sample index (well under a second). Cached per file.
+const subtitleCountCache = new Map()
+function subtitleLineCounts(filePath, streams) {
+  const counts = new Map()
+  for (const stream of streams) {
+    const tags = stream.tags || {}
+    const value = Number(tags.NUMBER_OF_FRAMES ?? tags["NUMBER_OF_FRAMES-eng"])
+    if (Number.isFinite(value) && value > 0) counts.set(Number(stream.index), value)
+  }
+  if (counts.size > 0 || !/\.(mp4|m4v|mov)$/i.test(filePath)) return Promise.resolve(counts)
+  let signature = ""
+  try {
+    const stats = statSync(filePath)
+    signature = `${stats.size}:${stats.mtimeMs}`
+  } catch {
+    // ffprobe reports the real error.
+  }
+  const cached = subtitleCountCache.get(filePath)
+  if (cached && cached.signature === signature) return cached.promise
+  const promise = runCapture("ffprobe", [
+    "-v", "error", "-count_packets", "-select_streams", "s",
+    "-show_entries", "stream=index,nb_read_packets", "-of", "csv=p=0", filePath,
+  ]).then((output) => {
+    for (const line of output.toString("utf8").split(/\r?\n/)) {
+      const [index, packets] = line.split(",").map(Number)
+      if (Number.isInteger(index) && packets > 0) counts.set(index, packets)
+    }
+    return counts
+  }).catch(() => counts)
+  subtitleCountCache.set(filePath, { signature, promise })
+  return promise
+}
+
+// A track with under 30% of the lines of the fullest track in its language is a
+// forced one, whatever the file says. Only looked at when a language has 2+ tracks.
+async function markUnlabeledForced(filePath, streams, subtitleTracks) {
+  const byLanguage = new Map()
+  for (const track of subtitleTracks) {
+    if (track.format === "pgs") continue
+    const key = track.language || ""
+    byLanguage.set(key, [...(byLanguage.get(key) || []), track])
+  }
+  const groups = [...byLanguage.values()].filter((group) => group.filter((track) => !track.forced).length > 1)
+  if (groups.length === 0) return
+  const counts = await subtitleLineCounts(filePath, streams)
+  for (const group of groups) {
+    for (const track of group) {
+      const lines = counts.get(track.streamIndex)
+      if (lines) track.lines = lines
+    }
+    const most = Math.max(0, ...group.map((track) => track.lines || 0))
+    for (const track of group) {
+      if (!track.forced && track.lines && most > 0 && track.lines < most * 0.3) {
+        track.forced = true
+        track.forcedGuessed = true
+      }
+    }
+  }
+}
+
+// ---- subtitle language read from the text itself ----
+// Tags lie or are missing (no language, the wrong one, a site name as the title), so
+// each text subtitle track's language is detected from a sample of its lines and kept
+// in .flick-data (user data: it costs a read of the file to get). Keyed by file + size
+// + mtime + stream, so a replaced file is read again.
+const SUBTITLE_LANG_FILE = resolve(process.cwd(), ".flick-data", "subtitle-languages.json")
+// Languages so close the detector can't be trusted to tell them apart: a tag naming
+// one of the group is kept even if the text read as another.
+const LANGUAGE_FAMILIES = [["ind", "may", "msa"], ["dan", "nob", "nor", "nno", "swe"], ["hrv", "srp", "bos", "scr", "scc"], ["cze", "ces", "slo", "slk"], ["glg", "por"]]
+const LANGUAGE_ALIASES = { fra: "fre", deu: "ger", nld: "dut", ces: "cze", ron: "rum", eus: "baq", ell: "gre", zho: "chi", msa: "may", slk: "slo", es: "spa", en: "eng", pt: "por", fr: "fre", de: "ger", it: "ita", ja: "jpn", ko: "kor", zh: "chi", ru: "rus" }
+let subtitleLanguages = null
+let subtitleLanguagesSave = null
+const subtitleLanguageJobs = new Map()
+
+function languageStore() {
+  if (subtitleLanguages) return subtitleLanguages
+  try {
+    subtitleLanguages = JSON.parse(readFileSync(SUBTITLE_LANG_FILE, "utf8"))
+  } catch {
+    subtitleLanguages = {}
+  }
+  return subtitleLanguages
+}
+
+function saveLanguageStore() {
+  clearTimeout(subtitleLanguagesSave)
+  subtitleLanguagesSave = setTimeout(async () => {
+    try {
+      await mkdir(dirname(SUBTITLE_LANG_FILE), { recursive: true })
+      await writeFile(`${SUBTITLE_LANG_FILE}.tmp`, JSON.stringify(languageStore()))
+      await rename(`${SUBTITLE_LANG_FILE}.tmp`, SUBTITLE_LANG_FILE)
+    } catch {
+      // Detection runs again next time; nothing lost but time.
+    }
+  }, 500)
+}
+
+function languageKey(filePath, streamIndex) {
+  let signature = ""
+  try {
+    const stats = statSync(filePath)
+    signature = `${stats.size}:${Math.round(stats.mtimeMs)}`
+  } catch {
+    // Unreadable now: the key won't match anything stored, which is right.
+  }
+  return `${filePath}|${signature}|${streamIndex}`
+}
+
+const canonicalLanguage = (code) => LANGUAGE_ALIASES[String(code || "").toLowerCase()] || String(code || "").toLowerCase()
+const sameFamily = (a, b) => a === b || LANGUAGE_FAMILIES.some((group) => group.includes(a) && group.includes(b))
+
+// Puts what was detected on the tracks: `language` becomes the detected one when the
+// tag is missing or clearly wrong (the tag stays in `taggedLanguage`), and Spanish gets
+// `variant` ("latino" / "espana") when its text shows which.
+function applyDetectedLanguages(filePath, subtitleTracks) {
+  const store = languageStore()
+  let missing = 0
+  for (const track of subtitleTracks) {
+    if (track.format === "pgs") continue
+    const found = store[languageKey(filePath, track.streamIndex)]
+    if (found === undefined) {
+      missing++
+      continue
+    }
+    if (!found || !found.language) continue
+    const tagged = canonicalLanguage(track.language)
+    track.detectedLanguage = found.language
+    if (found.variant) track.variant = found.variant
+    const untagged = !tagged || ["und", "unk", "mul", "zxx", "mis"].includes(tagged)
+    const clearlyOther = !sameFamily(tagged, found.language) && found.confidence >= 0.5 && found.words >= 300
+    if (untagged || clearlyOther) {
+      track.taggedLanguage = track.language
+      track.language = found.language
+    }
+  }
+  return missing
+}
+
+// Reads a sample of every text subtitle track not yet known (one ffmpeg pass, low
+// priority) and stores what each turns out to be. A track already extracted whole for
+// playback is read from that cache instead of the file.
+function detectSubtitleLanguages(filePath, subtitleTracks, duration) {
+  if (subtitleLanguageJobs.has(filePath)) return subtitleLanguageJobs.get(filePath)
+  const store = languageStore()
+  const pending = subtitleTracks.filter((track) => track.format !== "pgs" && store[languageKey(filePath, track.streamIndex)] === undefined)
+  if (pending.length === 0) return Promise.resolve()
+  const job = (async () => {
+    const dir = join(CACHE_DIR, "lang-sample")
+    await mkdir(dir, { recursive: true }).catch(() => {})
+    const texts = new Map()
+    const toExtract = []
+    for (const track of pending) {
+      const cached = [subtitleCachePath(filePath, track.index, true), subtitleCachePath(filePath, track.index, false)].find((path) => existsSync(path))
+      if (cached) texts.set(track, await readFile(cached, "utf8").catch(() => ""))
+      else toExtract.push(track)
+    }
+    if (toExtract.length > 0 && /\.(mkv|webm)$/i.test(filePath)) {
+      // Matroska: each line read where the index says it is (~1 s a movie).
+      const sampled = await sampleMatroskaSubtitles(filePath).catch(() => null)
+      if (sampled) {
+        // A track whose index doesn't say where in its cluster each line is (older
+        // muxers) comes back empty: ffmpeg reads that one below.
+        for (const track of toExtract.splice(0)) {
+          if (sampled.get(track.streamIndex)) texts.set(track, sampled.get(track.streamIndex))
+          else toExtract.push(track)
+        }
+        // Spanish: Spain vs Latin American shows in a few words (vosotros, ustedes…) that
+        // 60 lines may not contain; those tracks get a bigger sample.
+        const spanish = [...texts].filter(([, text]) => detectLanguage(text)?.language === "spa").map(([track]) => track)
+        if (spanish.length > 0) {
+          const more = await sampleMatroskaSubtitles(filePath, Infinity, spanish.map((track) => track.streamIndex)).catch(() => null)
+          for (const track of spanish) if (more?.get(track.streamIndex)) texts.set(track, more.get(track.streamIndex))
+        }
+      }
+    }
+    if (toExtract.length > 0) {
+      // MP4 and the rest: ffmpeg reads them from their sample index quickly. The video
+      // goes along (to nowhere) as the clock that ends the window: a sparse subtitle
+      // track alone would keep it reading to the end of the file.
+      const tag = createHash("sha1").update(filePath).digest("hex").slice(0, 12)
+      const out = (track) => join(dir, `${tag}-${track.index}.srt`)
+      // Matroska here is the fallback above: its demuxer can't start mid-file for
+      // subtitles anyway, so it reads the whole file once (low priority, cached after).
+      const matroska = /\.(mkv|webm)$/i.test(filePath)
+      const start = duration > 1800 && !matroska ? 300 : 0
+      // MP4 reads subtitles from its sample table (no need for it there, and it would
+      // read the video too).
+      const clock = /\.(mp4|m4v|mov)$/i.test(filePath) ? [] : ["-map", "0:v:0?", "-c", "copy", "-f", "null", "-"]
+      const window = matroska ? [] : ["-ss", String(start), "-t", "1200"]
+      const args = ["-hide_banner", "-loglevel", "error", "-y", ...window, "-i", filePath, ...(matroska ? [] : clock)]
+      for (const track of toExtract) args.push("-map", `0:s:${track.index}`, "-c:s", "srt", "-f", "srt", out(track))
+      await runCapture("ffmpeg", args, { lowPriority: true }).catch(() => {})
+      for (const track of toExtract) {
+        texts.set(track, await readFile(out(track), "utf8").catch(() => ""))
+        await rm(out(track), { force: true }).catch(() => {})
+      }
+    }
+    for (const [track, text] of texts) {
+      // null = read, but too little text to say: not retried for this file.
+      store[languageKey(filePath, track.streamIndex)] = text ? detectLanguage(text) : null
+    }
+    saveLanguageStore()
+  })().finally(() => subtitleLanguageJobs.delete(filePath))
+  subtitleLanguageJobs.set(filePath, job)
+  return job
+}
+
+// ---- audio language heard, not read from tags ----
+// scripts/detect-audio-language.py listens to a few clips of each audio track with
+// Whisper (faster-whisper, CPU, low priority). It runs on the Python that has it —
+// Hermes's — unless FLICK_WHISPER_PYTHON says otherwise. Results share the store above
+// under "|a<stream>" keys.
+const WHISPER_PYTHON = process.env.FLICK_WHISPER_PYTHON ||
+  "D:\\Dev\\Tools\\Hermes\\installs\\d0180197412a61b3\\environments\\4960a1a1c9ee4fe29b096366c91eaa5b\\venv\\Scripts\\python.exe"
+const AUDIO_DETECT_SCRIPT = resolve(process.cwd(), "scripts", "detect-audio-language.py")
+// Whisper's ISO 639-1 codes → the ISO 639-2 codes files are tagged with.
+const ISO1_TO_2 = {
+  es: "spa", en: "eng", pt: "por", fr: "fre", de: "ger", it: "ita", ja: "jpn", ko: "kor", zh: "chi", ru: "rus",
+  ar: "ara", he: "heb", el: "gre", th: "tha", hi: "hin", vi: "vie", tr: "tur", pl: "pol", nl: "dut", sv: "swe",
+  da: "dan", no: "nor", nn: "nno", fi: "fin", hu: "hun", ro: "rum", cs: "cze", sk: "slo", uk: "ukr", id: "ind",
+  ms: "may", tl: "fil", ca: "cat", eu: "baq", gl: "glg", hr: "hrv", sr: "srp", bs: "bos", bg: "bul", sl: "slv",
+  et: "est", lv: "lav", lt: "lit", fa: "per", ur: "urd", bn: "ben", ta: "tam", te: "tel", ml: "mal", kn: "kan",
+  mr: "mar", gu: "guj", pa: "pan", sw: "swa", af: "afr", is: "ice", ga: "gle", cy: "wel", mk: "mac", sq: "alb",
+  hy: "arm", ka: "geo", az: "aze", kk: "kaz", uz: "uzb", mn: "mon", ne: "nep", si: "sin", km: "khm", lo: "lao",
+  my: "bur", yue: "chi", haw: "haw", la: "lat", yi: "yid", be: "bel",
+}
+const audioLanguageJobs = new Map()
+let whisperMissing = false
+
+function applyDetectedAudio(filePath, audioTracks) {
+  const store = languageStore()
+  let missing = 0
+  for (const track of audioTracks) {
+    const found = store[languageKey(filePath, `a${track.streamIndex}`)]
+    if (found === undefined) {
+      missing++
+      continue
+    }
+    if (!found || !found.language) continue
+    const tagged = canonicalLanguage(track.language)
+    track.detectedLanguage = found.language
+    if (found.variant) track.variant = found.variant
+    const untagged = !tagged || ["und", "unk", "mul", "zxx", "mis"].includes(tagged)
+    // Whisper on 4 clips of speech: ≥ 0.8 averaged is a clear call.
+    if (untagged || (!sameFamily(tagged, found.language) && found.prob >= 0.8)) {
+      track.taggedLanguage = track.language
+      track.language = found.language
+    }
+  }
+  return whisperMissing ? 0 : missing
+}
+
+// Always on the CPU (the 8 GB GPU is only for Hermes's LLM; measured: language ID of a
+// 30 s clip takes ~0.9 s there). `device` is kept for the call sites and ignored.
+function detectAudioLanguages(filePath, audioTracks, duration, device = "cpu") {
+  if (whisperMissing || !existsSync(WHISPER_PYTHON)) {
+    whisperMissing = true
+    return Promise.resolve()
+  }
+  if (audioLanguageJobs.has(filePath)) return audioLanguageJobs.get(filePath)
+  const store = languageStore()
+  const pending = audioTracks.filter((track) => store[languageKey(filePath, `a${track.streamIndex}`)] === undefined)
+  if (pending.length === 0) return Promise.resolve()
+  const job = (async () => {
+    const pairs = pending.map((track) => `${track.index}:${track.streamIndex}`).join(",")
+    let output
+    try {
+      output = await runCapture(WHISPER_PYTHON, [AUDIO_DETECT_SCRIPT, filePath, String(duration || 0), pairs, "cpu"], { lowPriority: true })
+    } catch {
+      return // not stored: tried again next time
+    }
+    let heard = {}
+    try {
+      heard = JSON.parse(output.toString("utf8").trim().split(/\r?\n/).pop() || "{}")
+    } catch {
+      return
+    }
+    for (const track of pending) {
+      const entry = heard[String(track.streamIndex)]
+      store[languageKey(filePath, `a${track.streamIndex}`)] = entry
+        ? {
+            language: ISO1_TO_2[entry.language] || entry.language,
+            prob: entry.prob,
+            variant: entry.language === "es" ? spanishVariant(entry.transcript || "") : "",
+          }
+        : null // no speech found in any clip
+    }
+    saveLanguageStore()
+  })().finally(() => audioLanguageJobs.delete(filePath))
+  audioLanguageJobs.set(filePath, job)
+  return job
+}
+
+// Every file of the library, once: subtitle and audio languages found ahead of time,
+// so asking Hermes never waits on them. One file at a time, low priority, and on hold
+// while a TV is playing something (the disk and CPU are the movie's then).
+async function scanLibraryLanguages(baseDir) {
+  const tvPlaying = () => remoteStatus().some((tv) => tv.now && tv.now.playing)
+  const wait = (ms) => new Promise((done) => setTimeout(done, ms))
+  let library
+  try {
+    library = await buildLibrary(baseDir)
+  } catch {
+    return
+  }
+  const relPaths = []
+  for (const group of Object.values(library)) {
+    for (const item of group || []) {
+      if (item.relPath) relPaths.push(item.relPath)
+      for (const episode of item.episodes || []) if (episode.relPath) relPaths.push(episode.relPath)
+      for (const season of item.seasons || []) for (const episode of season.episodes || []) if (episode.relPath) relPaths.push(episode.relPath)
+    }
+  }
+  for (const relPath of new Set(relPaths)) {
+    while (tvPlaying()) await wait(60000)
+    const filePath = join(baseDir, relPath)
+    try {
+      const info = await probeTracks(filePath)
+      if (info.undetectedSubtitles > 0) await detectSubtitleLanguages(filePath, info.subtitleTracks, info.duration)
+      if (info.undetectedAudio > 0) await detectAudioLanguages(filePath, info.audioTracks, info.duration)
+    } catch {
+      // A file that can't be read now is tried on the next start.
+    }
+  }
+}
+
 // List embedded audio/subtitle streams, each with both its absolute ffprobe index
 // (for display) and its 0-based per-type index (what ffmpeg's `-map 0:a:N` expects).
 async function probeTracks(filePath) {
@@ -566,6 +899,7 @@ async function probeTracks(filePath) {
       const profile = stream.profile && /dts-hd|atmos|x/i.test(stream.profile) ? stream.profile : ""
       audioTracks.push({
         index: audioTypeIndex,
+        streamIndex: Number(stream.index),
         codec: stream.codec_name,
         language: tags.language || "",
         title: tags.title || "",
@@ -612,8 +946,15 @@ async function probeTracks(filePath) {
       attachmentTypeIndex++
     }
   }
+  const undetected = applyDetectedLanguages(filePath, subtitleTracks)
+  const undetectedAudio = applyDetectedAudio(filePath, audioTracks)
+  await markUnlabeledForced(filePath, streams, subtitleTracks)
   const plan = await getStreamPlan(filePath)
   return {
+    // Text subtitle tracks whose language hasn't been read from their text yet.
+    undetectedSubtitles: undetected,
+    // Audio tracks not yet listened to (0 when Whisper isn't available).
+    undetectedAudio,
     audioTracks,
     subtitleTracks,
     fonts,
@@ -1829,6 +2170,12 @@ function findDefaultLibraryDir() {
   return null
 }
 
+/** Is the library's folder (its disk) there right now? */
+export function libraryAvailable() {
+  const dir = findConfiguredLibraryDir() || findDefaultLibraryDir()
+  return Boolean(dir && isDir(dir))
+}
+
 export function localMediaDevPlugin() {
   const resolvedDir = findConfiguredLibraryDir() || findDefaultLibraryDir()
   let baseDir = resolvedDir ? normalize(resolvedDir) : null
@@ -1845,6 +2192,12 @@ export function localMediaDevPlugin() {
     configureServer(server) {
       // VICIO Cast (phone ↔ TV sessions) on the dev server too; tv-server.mjs hooks it itself.
       attachCastHub(server.httpServer)
+      // Languages of the whole library, found in the background (see scanLibraryLanguages).
+      setTimeout(() => {
+        if (baseDir && existsSync(baseDir)) scanLibraryLanguages(baseDir).catch(() => {})
+      }, 5 * 60 * 1000)
+      // Remote control for assistants on this PC (Hermes): scripts/remote-api.mjs.
+      server.middlewares.use(remoteApiMiddleware)
       server.middlewares.use(async (req, res, next) => {
         if (!req.url || !req.url.startsWith(LIBRARY_API_PATH)) return next()
         // The library's disk can be plugged in after the server started (or come
@@ -1879,13 +2232,30 @@ export function localMediaDevPlugin() {
           return
         }
         try {
-          const info = await probeTracks(filePath)
+          let info = await probeTracks(filePath)
+          // detect=wait (Hermes, before switching tracks): read the languages first.
+          const undetected = info.undetectedSubtitles > 0 || info.undetectedAudio > 0
+          const waiting = url.searchParams.get("detect") === "wait"
+          const detect = () => Promise.all([
+            info.undetectedSubtitles > 0 ? detectSubtitleLanguages(filePath, info.subtitleTracks, info.duration) : null,
+            info.undetectedAudio > 0 ? detectAudioLanguages(filePath, info.audioTracks, info.duration, waiting ? "auto" : "cpu") : null,
+          ]).catch(() => {})
+          if (undetected && waiting) {
+            // Listening to the audio takes ~20-40 s the first time for a file.
+            await Promise.race([detect(), new Promise((done) => setTimeout(done, 75000))])
+            info = await probeTracks(filePath)
+          } else if (undetected) {
+            // In the background, a little later: the player is starting on this file now.
+            setTimeout(detect, 20000)
+          }
           sendJson(res, 200, info)
           // Fire-and-forget: warm the subtitle cache so picking a track later is
           // instant instead of waiting on a full MKV demux. That is a read of the
           // WHOLE file next to the one playing it; a player that gets the text
           // subtitles from its own read of the file (the TV app) asks to skip it.
-          if (url.searchParams.get("prewarm") !== "0") {
+          // The TV app only reads subtitles itself from Matroska/WebM: for any other
+          // container they come from here, so those are warmed even when it asks to skip.
+          if (url.searchParams.get("prewarm") !== "0" || !/\.(mkv|webm)$/i.test(filePath)) {
             prewarmSubtitles(filePath, info.subtitleTracks.filter((track) => track.format !== "pgs")).catch(() => {})
           }
           startPgsExtraction(filePath, info.subtitleTracks.filter((track) => track.format === "pgs").map((track) => track.index))

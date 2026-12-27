@@ -113,6 +113,25 @@ async function apiFetch<T>(endpoint: string, retries = 4): Promise<T> {
   throw new Error(`TMDB rate limit exceeded after ${retries} retries: ${endpoint}`)
 }
 
+// ---- What TMDB already answered, in memory while the page is open ----
+const memory = new Map<string, { answer: Promise<unknown>; value?: unknown }>()
+
+/** Asks once: the same question again gets the same answer. Failed ones are forgotten. */
+function remember<T>(key: string, ask: () => Promise<T>, good: (value: T) => boolean): Promise<T> {
+  const known = memory.get(key)
+  if (known) return known.answer as Promise<T>
+  const entry: { answer: Promise<T>; value?: unknown } = { answer: ask() }
+  memory.set(key, entry)
+  entry.answer.then(
+    (value) => {
+      if (good(value)) entry.value = value
+      else memory.delete(key)
+    },
+    () => memory.delete(key)
+  )
+  return entry.answer
+}
+
 function locale(lang: Lang) { return TMDB_LOCALES[lang] }
 function videoLanguages(lang: Lang) {
   const primary = locale(lang).split("-")[0]
@@ -183,17 +202,20 @@ export async function fetchDetail(id: number, type: "movie" | "tv" = "movie", la
 export interface TMDbVideo { key: string; site: string; type: string; official: boolean }
 interface TMDbVideosResponse { results?: TMDbVideo[] }
 export async function fetchDetailWithVideos(id: number, type: "movie" | "tv" = "movie", lang: Lang = "en") {
+  const known = recallCreativeCredits(id, type, lang)
+  if (known?.detail) return { detail: known.detail, trailerUrl: known.trailerUrl }
   const [detail, videos] = await Promise.all([
     fetchDetail(id, type, lang),
     apiFetch<TMDbVideosResponse>(`/${type}/${id}/videos?language=${locale(lang)}&include_video_language=${videoLanguages(lang)}`),
   ])
-  const videoResults = Array.isArray(videos.results) ? videos.results : []
+  return { detail, trailerUrl: trailerOf(videos) }
+}
+
+function trailerOf(videos: TMDbVideosResponse | undefined): string | null {
+  const videoResults = Array.isArray(videos?.results) ? videos.results : []
   const trailer = videoResults.find((v) => v.site === "YouTube" && v.type === "Trailer" && v.official)
     || videoResults.find((v) => v.site === "YouTube" && v.type === "Trailer")
-  return {
-    detail,
-    trailerUrl: trailer ? `https://www.youtube.com/embed/${trailer.key}?autoplay=1&mute=0&controls=1` : null,
-  }
+  return trailer ? `https://www.youtube.com/embed/${trailer.key}?autoplay=1&mute=0&controls=1` : null
 }
 
 export async function mapGenres(ids: number[] = [], lang: Lang = "en") {
@@ -221,21 +243,67 @@ export async function fetchCredits(id: number, type: "movie" | "tv" = "movie", l
   }
 }
 
-export async function fetchCreativeCredits(id: number, type: "movie" | "tv" = "movie", lang: Lang = "en"): Promise<TMDbCreativeCredits> {
+// The crew a title's page names (MovieDetailPage). TMDB lists everybody, hundreds.
+const CREATIVE_JOBS = new Set([
+  "Director", "Series Director", "Episode Director", "Co-Director",
+  "Creator", "Original Creator", "Story", "Screenplay", "Writer",
+])
+
+type TMDbTitle = TMDbMovieDetail & { credits?: TMDbCreditsResponse; videos?: TMDbVideosResponse }
+
+function creativeCreditsOf({ credits, videos, ...detail }: TMDbTitle): TMDbCreativeCredits {
+  return {
+    cast: (credits?.cast || []).slice(0, 12),
+    crew: (credits?.crew || []).filter((person) => CREATIVE_JOBS.has(person.job)),
+    detail,
+    trailerUrl: trailerOf(videos),
+  }
+}
+
+async function askCreativeCredits(id: number, type: "movie" | "tv", lang: Lang): Promise<TMDbCreativeCredits> {
   try {
-    const [credits, detail] = await Promise.all([
-      apiFetch<TMDbCreditsResponse>(`/${type}/${id}/credits?language=${locale(lang)}`),
-      fetchDetailWithVideos(id, type, lang).catch(() => null),
-    ])
-    return {
-      cast: (credits.cast || []).slice(0, 12),
-      crew: credits.crew || [],
-      detail: detail?.detail || null,
-      trailerUrl: detail?.trailerUrl || null,
-    }
+    // One request: TMDB adds the credits and the videos to the title's details.
+    return creativeCreditsOf(
+      await apiFetch<TMDbTitle>(
+        `/${type}/${id}?language=${locale(lang)}&append_to_response=credits,videos&include_video_language=${videoLanguages(lang)}`
+      )
+    )
   } catch {
     return { cast: [], crew: [], detail: null, trailerUrl: null }
   }
+}
+
+const creditsKey = (id: number, type: string, lang: Lang) => `credits ${type} ${id} ${lang}`
+
+export function fetchCreativeCredits(id: number, type: "movie" | "tv" = "movie", lang: Lang = "en"): Promise<TMDbCreativeCredits> {
+  return remember(creditsKey(id, type, lang), () => askCreativeCredits(id, type, lang), (credits) => credits.detail !== null)
+}
+
+/**
+ * TV app: many titles at once from the PC, which asks TMDB (scripts/title-details.mjs).
+ * fetchCreativeCredits answers with them from then on, and asks for any missing.
+ */
+export async function primeCreativeCredits(titles: { id: number; type: "movie" | "tv" }[], lang: Lang): Promise<void> {
+  try {
+    const response = await fetch(`/api/titles?language=${locale(lang)}&videos=${videoLanguages(lang)}`, {
+      method: "POST",
+      body: JSON.stringify(titles.map(({ id, type }) => [type, id])),
+    })
+    if (!response.ok) return
+    const answers: (TMDbTitle | null)[] = await response.json()
+    answers.forEach((title, index) => {
+      if (!title) return
+      const value = creativeCreditsOf(title)
+      memory.set(creditsKey(titles[index].id, titles[index].type, lang), { answer: Promise.resolve(value), value })
+    })
+  } catch {
+    // No PC, or an older one: each title asks for its own.
+  }
+}
+
+/** The same, if it's already here (preloaded, or seen before). */
+export function recallCreativeCredits(id: number, type: "movie" | "tv", lang: Lang): TMDbCreativeCredits | null {
+  return (memory.get(creditsKey(id, type, lang))?.value as TMDbCreativeCredits | undefined) ?? null
 }
 
 export interface TMDbPerson {
@@ -251,12 +319,22 @@ export interface TMDbPerson {
   also_known_as: string[]
   homepage: string | null
 }
-export async function fetchPersonDetails(id: number, lang: Lang = "en"): Promise<TMDbPerson | null> {
-  try {
-    return await apiFetch<TMDbPerson>(`/person/${id}?language=${locale(lang)}`)
-  } catch {
-    return null
-  }
+const personKey = (id: number, lang: Lang) => `person ${id} ${lang}`
+const personCreditsKey = (id: number, lang: Lang) => `person credits ${id} ${lang}`
+
+/** An actor's details and titles, if they're already here (preloaded, or seen before). */
+export function recallPerson(id: number, lang: Lang): { person: TMDbPerson; credits: TMDbPersonCredit[] } | null {
+  const person = memory.get(personKey(id, lang))?.value as TMDbPerson | undefined
+  const credits = memory.get(personCreditsKey(id, lang))?.value as TMDbPersonCredit[] | undefined
+  return person && credits ? { person, credits } : null
+}
+
+export function fetchPersonDetails(id: number, lang: Lang = "en"): Promise<TMDbPerson | null> {
+  return remember(
+    personKey(id, lang),
+    () => apiFetch<TMDbPerson>(`/person/${id}?language=${locale(lang)}`).catch(() => null),
+    (person) => person !== null
+  )
 }
 
 export interface TMDbPersonCredit {
@@ -281,7 +359,11 @@ interface TMDbCombinedCreditsResponse {
     vote_average?: number
   }[]
 }
-export async function fetchPersonCombinedCredits(id: number, lang: Lang = "en"): Promise<TMDbPersonCredit[]> {
+export function fetchPersonCombinedCredits(id: number, lang: Lang = "en"): Promise<TMDbPersonCredit[]> {
+  return remember(personCreditsKey(id, lang), () => askPersonCombinedCredits(id, lang), (credits) => credits.length > 0)
+}
+
+async function askPersonCombinedCredits(id: number, lang: Lang): Promise<TMDbPersonCredit[]> {
   try {
     const data = await apiFetch<TMDbCombinedCreditsResponse>(`/person/${id}/combined_credits?language=${locale(lang)}`)
     const seen = new Set<string>()

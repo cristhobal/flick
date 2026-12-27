@@ -18,8 +18,11 @@ import { buildHomeGenreCategories } from "@/lib/home-rows"
 import { useScrollViewport } from "@/lib/scroll-container"
 import { lazyWithReload } from "@/lib/lazy-with-reload"
 import { publishFeatured } from "@/lib/featured-sync"
-import { signalVicioReady, takeLaunchPath } from "@/lib/tv"
-import { collectHomeImageUrls, collectTvHeroImageUrls, collectTvHomeImageUrls, preloadImages } from "@/lib/image-preload"
+import { tvRemote } from "@/lib/remote/tv-remote"
+import { hasWebCatalog, openWebCatalog } from "@/lib/pc-link"
+import { reportVicioProgress, signalVicioReady, takeLaunchPath, whenResting } from "@/lib/tv"
+import { collectHomeImageUrls, collectTvHomeImageUrls, preloadImages } from "@/lib/image-preload"
+import { loadArtwork, preloadTvLibrary } from "@/lib/tv-preload"
 
 const SearchPage = lazyWithReload(() => import("@/components/SearchPage"))
 const TvHome = lazyWithReload(() => import("@/components/TvHome"))
@@ -177,6 +180,8 @@ export default function HomePage() {
   const { lang, t } = useI18n()
   const tmdb = useCatalog()
   const { allMovies, loading, error, hero: tmdbHero, categories, trendingTmdbIds } = tmdb
+  // Remote control from the PC (Hermes) opens titles of this catalog (lib/remote/tv-remote.ts).
+  useEffect(() => tvRemote.setCatalog(allMovies), [allMovies])
   const scrollViewport = useScrollViewport()
 
   const [imagesReady, setImagesReady] = useState(
@@ -370,11 +375,21 @@ export default function HomePage() {
 
   useEffect(() => {
     if (view !== "home" || scoredHeroCandidates.length < 2) return
+    const next = () => setHeroMovieId((currentId) => chooseNextHero(currentId))
+    let cancel = () => {}
     const rotationTimer = window.setInterval(() => {
-      setHeroMovieId((currentId) => chooseNextHero(currentId))
+      if (!tv) return next()
+      // On the TV not while the viewer is down in the rows, nor on top of a press.
+      const page = document.querySelector("[data-tv-snap]")
+      if (page && page.scrollTop > page.clientHeight / 2) return
+      cancel()
+      cancel = whenResting(next)
     }, HERO_ROTATION_MS)
-    return () => window.clearInterval(rotationTimer)
-  }, [scoredHeroCandidates, view, chooseNextHero])
+    return () => {
+      window.clearInterval(rotationTimer)
+      cancel()
+    }
+  }, [scoredHeroCandidates, view, chooseNextHero, tv])
 
   const hero = useMemo(() => {
     const found = scoredHeroCandidates.find(({ item }) => item.id === heroMovieId)
@@ -674,22 +689,15 @@ export default function HomePage() {
     const controller = new AbortController()
     const heroes = [tmdbHero, ...scoredHeroCandidates.map(({ item }) => item)]
     if (tv) {
-      // The TV holds its opening until the whole home is ready: the hero it
-      // shows (picked just after the catalog loads), every row's posters and
-      // TvHome's code — scrolling never reaches an empty card. The hero's other
-      // titles (it rotates) follow in the background.
+      // The TV builds its home, under the opening, as soon as what it opens on is
+      // here: the hero (picked just after the catalog loads), the posters in sight and
+      // TvHome's code. Everything else loads meanwhile (below).
       if (!hero && scoredHeroCandidates.length > 0) return
       const continueRow = { title: "", items: continueWatchingItems.map(({ movie }) => movie) }
-      Promise.all([
-        preloadImages(collectTvHomeImageUrls(hero, [continueRow, ...homeCategories]), undefined, controller.signal),
-        import("@/components/TvHome"),
-      ])
+      const inSight = collectTvHomeImageUrls(hero, [continueRow, ...homeCategories])
+      Promise.all([loadArtwork(inSight).then(() => preloadImages(inSight, undefined, controller.signal)), import("@/components/TvHome")])
         .catch(() => {})
-        .then(() => {
-          if (controller.signal.aborted) return
-          setImagesReady(true)
-          void preloadImages(collectTvHeroImageUrls(heroes)).catch(() => {})
-        })
+        .then(() => { if (!controller.signal.aborted) setImagesReady(true) })
       return () => controller.abort()
     }
     preloadImages(collectHomeImageUrls(heroes, homeCategories), undefined, controller.signal)
@@ -697,6 +705,39 @@ export default function HomePage() {
       .then(() => { if (!controller.signal.aborted) setImagesReady(true) })
     return () => controller.abort()
   }, [loading, error, imagesReady, tmdbHero, scoredHeroCandidates, homeCategories, tv, hero, continueWatchingItems])
+
+  // The TV: the whole library — every title's details and artwork — and the code of
+  // every screen, into memory while the opening is up. It ends when this has (TvHome).
+  const [tvLoaded, setTvLoaded] = useState(!PRELOAD_HOME_IMAGES)
+  const tvLoadingRef = useRef(false)
+  useEffect(() => {
+    if (!tv || !PRELOAD_HOME_IMAGES || loading || tvLoadingRef.current) return
+    tvLoadingRef.current = true
+    const screens = [
+      import("@/components/TvBrowse"),
+      import("@/components/SearchPage"),
+      import("@/components/MovieDetailPage"),
+      import("@/components/PlayerPage"),
+      import("@/components/ActorPage"),
+    ]
+    const heroes = scoredHeroCandidates.map(({ item }) => item)
+    Promise.allSettled([preloadTvLibrary({ movies: allMovies, heroes, lang }, reportVicioProgress), ...screens]).then(() => setTvLoaded(true))
+  }, [tv, loading, allMovies, scoredHeroCandidates, lang])
+
+  // The TV home's rows. The same objects until something in them changes: TvHome draws
+  // again only the rows that did (the hero's rotation used to redraw every card).
+  const tvContinueRow = useMemo(
+    () => ({
+      title: t("home.continue"),
+      items: continueWatchingItems.map(({ movie }) => movie),
+      progress: (movie: Movie) => continueWatchingProgressById.get(movie.id),
+    }),
+    [t, continueWatchingItems, continueWatchingProgressById]
+  )
+  const tvRows = useMemo(
+    () => (tvContinueRow.items.length > 0 ? [tvContinueRow, ...homeCategories] : homeCategories),
+    [tvContinueRow, homeCategories]
+  )
 
   // The TV app's opening (public/vicio-intro.js) stays until the app has
   // something to show. On the TV's home, TvHome says so once its first screen
@@ -748,13 +789,52 @@ export default function HomePage() {
     anime: t("common.anime"),
   }
 
-  // The library's disk (or the PC) isn't there: nothing here could play.
+  // The TV's home stays built behind the screens opened from it, just not drawn:
+  // coming back to it is immediate (building it again took the box most of a second).
+  // Not behind the player, which needs the memory more.
+  const [homeSeen, setHomeSeen] = useState(false)
+  if (view === "home" ? !homeSeen : view === "player" && homeSeen) setHomeSeen(view === "home")
+
+  // The library's disk (or the PC) isn't there: nothing here could play. In a browser,
+  // VICIO WEB's own catalog takes over; this screen, only if that can't be reached either.
+  const unavailable = Boolean(tmdb.unavailable)
+  const [noWebCatalog, setNoWebCatalog] = useState(false)
+  useEffect(() => {
+    if (unavailable && hasWebCatalog()) void openWebCatalog().then((left) => setNoWebCatalog(!left))
+  }, [unavailable])
   if (tmdb.unavailable) {
+    if (hasWebCatalog() && !noWebCatalog) return <LoadingScreen />
     return <LibraryUnavailableScreen reason={tmdb.unavailable.reason} checking={tmdb.checking ?? false} onRetry={tmdb.retry ?? (() => window.location.reload())} />
   }
 
+  // TV sections: the rail, filter tabs and a poster grid (TvBrowse).
+  const tvShell = {
+    currentPage,
+    hasSeries: series.length > 0,
+    hasAnime: anime.length > 0,
+    onNavigate: handleNavigate,
+    onOpenSearch: openSearchScreen,
+    onPlay: handlePlay,
+    onDetails: handleDetails,
+  }
+  const tvHome = tv && !loading && imagesReady && !error && (view === "home" || (homeSeen && view !== "player"))
+  /** A screen, with the TV's home behind it. */
+  const overHome = (screen: React.ReactNode) =>
+    tvHome ? (
+      <>
+        <div key="tv-home" className={`tv-home-layer ${view === "home" ? "animate-page-fade" : "tv-away"}`}>
+          <Suspense fallback={<PageFallback />}>
+            <TvHome featured={visibleHero ?? hero} rows={tvRows} loaded={tvLoaded} active={view === "home"} {...tvShell} currentPage="home" />
+          </Suspense>
+        </div>
+        <Fragment key="screen">{screen}</Fragment>
+      </>
+    ) : (
+      screen
+    )
+
   if (view === "detail" && selectedMovie) {
-    return (
+    return overHome(
       <PageTransition key="detail">
         <Suspense fallback={<PageFallback />}>
           <MovieDetailPage
@@ -774,10 +854,11 @@ export default function HomePage() {
   }
 
   if (view === "actor" && selectedActorId) {
-    return (
+    return overHome(
       <PageTransition key="actor">
         <Suspense fallback={<PageFallback />}>
           <ActorPage
+            key={selectedActorId}
             actorId={selectedActorId}
             onBack={() => goHome()}
             onCreditClick={handleCreditClick}
@@ -803,16 +884,6 @@ export default function HomePage() {
     )
   }
 
-  // TV sections: the rail, filter tabs and a poster grid (TvBrowse).
-  const tvShell = {
-    currentPage,
-    hasSeries: series.length > 0,
-    hasAnime: anime.length > 0,
-    onNavigate: handleNavigate,
-    onOpenSearch: openSearchScreen,
-    onPlay: handlePlay,
-    onDetails: handleDetails,
-  }
   const tvDetailsModal = detailsOpen && (
     <Suspense fallback={null}>
       <MovieDetailsModal movie={selectedMovie} open={detailsOpen} onOpenChange={setDetailsOpen} onPlay={handlePlay} />
@@ -830,7 +901,7 @@ export default function HomePage() {
         items: categoryItems.filter((item) => item.genre.split(",").map((g) => g.trim()).includes(genre)),
       })),
     ]
-    return (
+    return overHome(
       <PageTransition key={`category-${categoryType}`}>
         <Suspense fallback={<PageFallback />}>
           <TvBrowse key={categoryType} title={categoryTitles[categoryType]} groups={groups} initialGroup={categoryGenre ?? ""} {...tvShell} />
@@ -847,7 +918,7 @@ export default function HomePage() {
       ...(series.length ? [{ id: "series", label: t("common.series"), items: series }] : []),
       ...(anime.length ? [{ id: "anime", label: t("common.anime"), items: anime }] : []),
     ]
-    return (
+    return overHome(
       <PageTransition key="library">
         <Suspense fallback={<PageFallback />}>
           <TvBrowse title={t("nav.library")} groups={groups} {...tvShell} />
@@ -881,7 +952,7 @@ export default function HomePage() {
   }
 
   if (view === "search") {
-    return (
+    return overHome(
       <PageTransition key="search">
         <Suspense fallback={<PageFallback />}>
           <SearchPage
@@ -948,38 +1019,7 @@ export default function HomePage() {
   if (loading || (!imagesReady && !error)) return <LoadingScreen />
   if (error) return <ErrorScreen message={error} />
 
-  if (tv) {
-    const continueRow = continueWatchingItems.length > 0
-      ? [{
-          title: t("home.continue"),
-          items: continueWatchingItems.map(({ movie }) => movie),
-          progress: (movie: Movie) => continueWatchingProgressById.get(movie.id),
-        }]
-      : []
-    const rows = [...continueRow, ...homeCategories.map((category) => ({ title: category.title, items: category.items }))]
-    return (
-      <PageTransition key="home">
-        <Suspense fallback={<PageFallback />}>
-          <TvHome
-            featured={visibleHero ?? hero}
-            rows={rows}
-            currentPage={currentPage}
-            hasSeries={series.length > 0}
-            hasAnime={anime.length > 0}
-            onNavigate={handleNavigate}
-            onOpenSearch={openSearchScreen}
-            onPlay={handlePlay}
-            onDetails={handleDetails}
-          />
-        </Suspense>
-        {detailsOpen && (
-          <Suspense fallback={null}>
-            <MovieDetailsModal movie={selectedMovie} open={detailsOpen} onOpenChange={setDetailsOpen} onPlay={handlePlay} />
-          </Suspense>
-        )}
-      </PageTransition>
-    )
-  }
+  if (tv) return overHome(tvDetailsModal)
 
   return (
     <PageTransition key="home">
