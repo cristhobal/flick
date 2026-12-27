@@ -148,7 +148,7 @@ export default function Header({
             <div
               className={`flex cursor-pointer items-center overflow-hidden rounded-lg transition-all duration-300 ease-in-out ${
                 searchOpen
-                  ? "w-[min(11rem,calc(100vw-8rem))] border border-neutral-800 bg-neutral-900/70"
+                  ? "w-[min(11rem,calc(100vw-8rem))] bg-neutral-900"
                   : "w-9"
               }`}
               onClick={() => {
@@ -192,7 +192,7 @@ export default function Header({
             <div
               className={`flex items-center overflow-hidden transition-all duration-300 ease-in-out cursor-pointer rounded-lg ${
                 searchOpen
-                  ? "w-48 border border-neutral-800 bg-neutral-900/50 md:w-60"
+                  ? "w-48 bg-neutral-900 md:w-60"
                   : "w-9"
               }`}
               onClick={() => {

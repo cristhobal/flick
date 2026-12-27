@@ -81,7 +81,8 @@ export default function TvSearch({ query, onQueryChange, results, isLoading, onC
           <span className="text-[1.35rem] font-semibold text-white">{t("common.search")}</span>
         </div>
 
-        <label className="flex h-[3rem] items-center gap-2.5 rounded-xl border border-white/10 bg-white/[0.04] px-3.5 focus-within:border-white/60">
+        {/* No outline: it lights up when the remote is on it. */}
+        <label className="flex h-[3rem] items-center gap-2.5 rounded-xl bg-white/[0.08] px-3.5 transition-colors duration-200 focus-within:bg-white/[0.22]">
           <Search className="size-5 shrink-0 text-neutral-500" />
           <input
             type="text"

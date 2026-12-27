@@ -141,7 +141,7 @@ export default function LibraryPage({
                 <div
                   className={`flex cursor-pointer items-center overflow-hidden rounded-lg transition-all duration-300 ease-in-out ${
                     searchOpen
-                      ? "w-[min(12rem,calc(100vw-7rem))] border border-neutral-800 bg-neutral-900/70 sm:w-48 sm:bg-neutral-900/50 lg:w-64"
+                      ? "w-[min(12rem,calc(100vw-7rem))] bg-neutral-900 sm:w-48 lg:w-64"
                       : "w-9"
                   }`}
                   onClick={() => {

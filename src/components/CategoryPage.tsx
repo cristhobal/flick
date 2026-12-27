@@ -144,7 +144,7 @@ export default function CategoryPage({
                 placeholder={t("category.filter", { title: title.toLowerCase() })}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                className="h-9 border-neutral-800 bg-neutral-900/50 pl-9 text-sm text-white placeholder:text-neutral-500 focus:border-neutral-600"
+                className="h-9 pl-9 text-sm text-white placeholder:text-neutral-500"
               />
             </div>
           )}
@@ -170,7 +170,7 @@ export default function CategoryPage({
                 placeholder={t("category.filter", { title: title.toLowerCase() })}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                className="h-9 border-neutral-800 bg-neutral-900/50 pl-9 text-sm text-white placeholder:text-neutral-500 transition-all focus:border-neutral-600"
+                className="h-9 pl-9 text-sm text-white placeholder:text-neutral-500"
               />
             </div>
           </div>

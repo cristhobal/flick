@@ -225,7 +225,7 @@ export function CastPicker({
               maxLength={4}
               value={code}
               onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 4))}
-              className="rounded-lg border border-neutral-700 bg-neutral-900 px-3 py-2 text-center font-mono text-2xl tracking-[0.5em] text-white outline-none focus:border-white/60"
+              className="rounded-lg bg-neutral-800 px-3 py-2 text-center font-mono text-2xl tracking-[0.5em] text-white outline-hidden"
               aria-label={t("cast.code")}
             />
             {pairing?.error && (
@@ -561,7 +561,7 @@ export function CastSessionPanel({
               if (scrub !== null) seek(scrub)
               setScrub(null)
             }}
-            className="h-1 flex-1 cursor-pointer accent-white"
+            className="h-1 flex-1 cursor-pointer accent-white outline-hidden"
           />
           <span>{formatTime(session.duration)}</span>
         </div>
@@ -631,7 +631,7 @@ export function CastSessionPanel({
               value={state.offsetMs}
               aria-label={t("cast.audioSync")}
               onChange={(event) => cast.setOffset(Number(event.target.value))}
-              className="h-1 w-full cursor-pointer accent-white"
+              className="h-1 w-full cursor-pointer accent-white outline-hidden"
             />
             <div className="flex items-center justify-between text-[11px] text-neutral-400">
               <span>{t("cast.audioEarlier")}</span>
@@ -648,7 +648,7 @@ export function CastSessionPanel({
                 type="checkbox"
                 checked={state.routePolicy === "pause"}
                 onChange={(event) => cast.setRoutePolicy(event.target.checked ? "pause" : "speaker")}
-                className="accent-white"
+                className="accent-white outline-hidden"
               />
               {t("cast.pauseOnDisconnect")}
               {state.routePolicy === "pause" && <Check className="size-3 text-neutral-500" />}
