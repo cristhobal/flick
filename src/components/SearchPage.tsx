@@ -103,7 +103,7 @@ export default function SearchPage({
               placeholder={t("common.searchContent")}
               value={query}
               onChange={(e) => onQueryChange(e.target.value)}
-              className="h-10 border-neutral-800 bg-neutral-900/50 pl-10 text-sm text-white placeholder:text-neutral-500 transition-all focus:border-neutral-600 sm:text-base"
+              className="h-10 pl-10 text-sm text-white placeholder:text-neutral-500 sm:text-base"
             />
             {query && (
               <button

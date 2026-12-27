@@ -178,6 +178,10 @@
   button:not(:disabled), [role="button"]:not(:disabled) {
     cursor: pointer;
   }
+  /* Fields carry no outline anywhere (components/ui/input.tsx). */
+  input, textarea {
+    outline: none;
+  }
    body {
      @apply bg-background text-foreground;
       -webkit-text-size-adjust: 100%;
@@ -794,6 +798,10 @@ html[data-tv] :focus-visible {
   outline: 4px solid var(--tv-focus) !important;
   outline-offset: 4px;
   box-shadow: none;
+}
+/* Text fields have none: what holds them lights up instead (TvSearch). */
+html[data-tv] :is(input:not([type="range"]), textarea):focus-visible {
+  outline: none !important;
 }
 /* Player controls sit inside clipped surfaces and scroll viewports. Keep the
    entire focus outline inside their bounds; animate the artwork, not the row. */
