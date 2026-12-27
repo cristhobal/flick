@@ -224,7 +224,7 @@ The website shows the TMDB catalog to everyone. In a browser linked to your PC i
    tailscale serve --bg 4321
    ```
 
-2. On each device, with Tailscale connected, open the website once with your PC's name: `https://playvicio.vercel.app/#pc=<pc>.<tailnet>.ts.net`. The browser may ask for permission to reach your local network: allow it. `#pc=off` unlinks it.
+2. On each device, with Tailscale connected, open the website. If it was built with `PUBLIC_VICIO_PC=<pc>.<tailnet>.ts.net` (a Vercel environment variable: keep it out of the repository) it finds your PC by itself; otherwise open it once with `#pc=<pc>.<tailnet>.ts.net` at the end of the address. The browser may ask for permission to reach your local network: allow it. `#pc=off` unlinks it.
 
 The address is kept in that browser only; it isn't part of the website or this repository. With the website on another domain, set `PUBLIC_VICIO_WEB_URL` and `VICIO_WEB_ORIGINS` (see `.env.example`).
 

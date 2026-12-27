@@ -1,17 +1,20 @@
 // VICIO WEB ↔ the PC with the movies' disk, over Tailscale.
 //
-// The website shows TMDB's catalog to anyone. A browser linked to the PC (opened once with
-// `#pc=<equipo>.<red>.ts.net`; `#pc=off` unlinks it) also asks the PC whether its disk is
-// connected, and if it is the same page opens there: scripts/tv-server.mjs, published in
-// the tailnet with `tailscale serve`, has the library and its player. When the disk goes,
-// the PC's page comes back here (openWebCatalog).
+// The website shows TMDB's catalog to anyone, and asks the PC whether its disk is
+// connected. If it is, the same page opens there: scripts/tv-server.mjs, published in the
+// tailnet with `tailscale serve`, has the library and its player. When the disk goes, the
+// PC's page comes back here (openWebCatalog).
 //
-// The PC's address lives in the linked browsers only: this website and its repository are
-// public, and nobody else's browser should go looking for it.
+// The PC is the one the website was built with (PUBLIC_VICIO_PC, set in Vercel and never in
+// this public repository), or the one a browser was linked to with `#pc=<equipo>.<red>.ts.net`.
+// `#pc=off` stops a browser from looking for either. Outside the tailnet its name leads
+// nowhere, so any other visitor just gets the catalog.
 import { isVicioApp } from "@/lib/tv"
 
 const WEB_URL = (import.meta.env.PUBLIC_VICIO_WEB_URL as string | undefined) || "https://playvicio.vercel.app"
+const HOME_PC = ((import.meta.env.PUBLIC_VICIO_PC as string | undefined) ?? "").trim().toLowerCase()
 const LINK_KEY = "vicio-pc"
+const UNLINKED = "off"
 // Only names of a tailnet: a crafted link can't send the browser just anywhere.
 const PC_HOST = /^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/
 // Long: the first time, the browser asks the viewer whether this website may reach
@@ -22,12 +25,14 @@ const ASK_EVERY_MS = 30_000
 const QUIET_MS = 15_000
 
 function linkedPc(): string | null {
+  let host: string | null = null
   try {
-    const host = localStorage.getItem(LINK_KEY)
-    return host && PC_HOST.test(host) ? host : null
+    host = localStorage.getItem(LINK_KEY)
   } catch {
-    return null
+    // Storage disabled: the website's own PC.
   }
+  if (host === UNLINKED) return null
+  return [host, HOME_PC].find((name) => name && PC_HOST.test(name)) ?? null
 }
 
 /** The link in the address (`#pc=…`), taken out of it. `back`: the PC sent the viewer here. */
@@ -37,7 +42,7 @@ function takeLink(): { back: boolean } {
   if (!host) return { back: false }
   history.replaceState(history.state, "", location.pathname + location.search)
   try {
-    if (host === "off") localStorage.removeItem(LINK_KEY)
+    if (host === UNLINKED) localStorage.setItem(LINK_KEY, UNLINKED)
     else if (
       PC_HOST.test(host) &&
       host !== linkedPc() &&
@@ -62,11 +67,13 @@ export function startPcLink() {
   for (const type of ["pointerdown", "keydown", "wheel", "touchmove"]) {
     window.addEventListener(type, touched, { passive: true, capture: true })
   }
-  // A trailer on screen counts as busy too.
-  const busy = () => document.hidden || location.pathname.startsWith("/watch/") || performance.now() - lastInput < QUIET_MS
+  const watching = () => document.hidden || location.pathname.startsWith("/watch/")
+  const busy = () => watching() || performance.now() - lastInput < QUIET_MS
 
   let asking = false
-  const ask = async () => {
+  // `opening`: the viewer has just arrived (or just told the browser to allow it), so the
+  // library is what they are waiting for even if they have started to look around.
+  const ask = async (opening = false) => {
     const host = linkedPc()
     if (!host || asking || busy()) return
     asking = true
@@ -76,7 +83,7 @@ export function startPcLink() {
         signal: AbortSignal.timeout(ASK_TIMEOUT_MS),
       })
       const { disk } = (await response.json()) as { disk?: boolean }
-      if (disk === true && !busy()) location.replace(`https://${host}${location.pathname}${location.search}`)
+      if (disk === true && !(opening ? watching() : busy())) location.replace(`https://${host}${location.pathname}${location.search}`)
     } catch {
       // The PC is off, or this device isn't on the tailnet: the catalog, as always.
     } finally {
@@ -85,7 +92,7 @@ export function startPcLink() {
   }
 
   // Just sent here by the PC: its disk is gone, no need to ask straight away.
-  if (!back) void ask()
+  if (!back) void ask(true)
   document.addEventListener("visibilitychange", () => void ask())
   window.addEventListener("online", () => void ask())
   window.setInterval(() => void ask(), ASK_EVERY_MS)
