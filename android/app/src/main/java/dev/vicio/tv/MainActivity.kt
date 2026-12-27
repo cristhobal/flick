@@ -1,4 +1,4 @@
-package dev.flick.tv
+package dev.vicio.tv
 
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.annotation.SuppressLint
@@ -31,14 +31,14 @@ import androidx.webkit.WebViewAssetLoader
 import java.net.Inet4Address
 
 /**
- * Flick for Android TV: the Flick web UI in a full-screen WebView.
+ * VICIO for Android TV: the VICIO web UI in a full-screen WebView.
  *
  * Two sources, picked on every start:
- * - The Flick dev server on the PC (`pnpm dev:host`, local mode), found on the
+ * - The VICIO dev server on the PC (`pnpm dev:host`, local mode), found on the
  *   home network: plays the movies on the PC's disk.
  * - The UI bundled in the APK (TMDB mode), when the PC isn't serving.
  *
- * The page knows it runs here by "FlickTV" in the user agent and switches to
+ * The page knows it runs here by "VicioTV" in the user agent and switches to
  * its remote-control layout (src/lib/tv.ts).
  */
 class MainActivity : ComponentActivity() {
@@ -62,8 +62,8 @@ class MainActivity : ComponentActivity() {
     private var server: String? = null
 
     /**
-     * A title to open, from the launcher's flick://movie/123-… link: the page takes
-     * it once (Bridge.takeLaunchPath) when it starts, or on flick:launch-path.
+     * A title to open, from the launcher's vicio://movie/123-… link: the page takes
+     * it once (Bridge.takeLaunchPath) when it starts, or on vicio:launch-path.
      */
     @Volatile private var launchPath: String? = null
 
@@ -134,7 +134,7 @@ class MainActivity : ComponentActivity() {
             settings.setSupportZoom(false)
             settings.textZoom = 100
             settings.setNeedInitialFocus(false)
-            settings.userAgentString = "${settings.userAgentString} FlickTV/1"
+            settings.userAgentString = "${settings.userAgentString} VicioTV/1"
             webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(
                     view: WebView,
@@ -198,14 +198,14 @@ class MainActivity : ComponentActivity() {
                 override fun getDefaultVideoPoster(): android.graphics.Bitmap =
                     android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888)
             }
-            addJavascriptInterface(Bridge(), "FlickTV")
+            addJavascriptInterface(Bridge(), "VicioTV")
         }
 
         // Under the WebView: the native video surface (see NativePlayer). The
         // page turns transparent over it while a local file plays.
         videoLayer = FrameLayout(this)
         nativePlayer = NativePlayer(this, videoLayer) { event ->
-            webView.evaluateJavascript("window.__flickNative&&window.__flickNative($event)", null)
+            webView.evaluateJavascript("window.__vicioNative&&window.__vicioNative($event)", null)
         }
         root.addView(videoLayer, 0)
         root.addView(webView, 1)
@@ -220,7 +220,7 @@ class MainActivity : ComponentActivity() {
             // The page closes menus, leaves the player or goes back a page;
             // false means it is on its home screen.
             webView.evaluateJavascript(
-                "(function(){try{return window.__flickTvBack?window.__flickTvBack():false}catch(e){return false}})()"
+                "(function(){try{return window.__vicioTvBack?window.__vicioTvBack():false}catch(e){return false}})()"
             ) { handled -> if (handled != "true") finish() }
         }
 
@@ -320,7 +320,7 @@ class MainActivity : ComponentActivity() {
 
     private fun loadServer(url: String) {
         if (isFinishing || isDestroyed) return
-        Log.i(TAG, "using Flick server $url")
+        Log.i(TAG, "using VICIO server $url")
         server = url
         hydrationRetries = 0
         webView.loadUrl(url)
@@ -349,7 +349,7 @@ class MainActivity : ComponentActivity() {
         launchPath = path
         if (::webView.isInitialized) {
             stopNative()
-            webView.evaluateJavascript("dispatchEvent(new Event('flick:launch-path'))", null)
+            webView.evaluateJavascript("dispatchEvent(new Event('vicio:launch-path'))", null)
         }
     }
 
@@ -373,7 +373,7 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    /** `window.FlickTV` in the page. Kept to harmless calls only. */
+    /** `window.VicioTV` in the page. Kept to harmless calls only. */
     /** Hides the splash once the WebView has drawn what the page shows now. */
     private fun hideSplash() {
         if (splash.visibility == View.GONE) return
@@ -485,7 +485,7 @@ class MainActivity : ComponentActivity() {
             subtitleTrackId: String,
             play: Boolean,
         ) = runOnUiThread {
-            // Only the Flick server the page came from: never an arbitrary URL.
+            // Only the VICIO server the page came from: never an arbitrary URL.
             val origin = server ?: return@runOnUiThread
             if (!url.startsWith(origin.trimEnd('/') + "/api/")) return@runOnUiThread
             webView.setBackgroundColor(Color.TRANSPARENT)
@@ -538,18 +538,18 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
-        const val TAG = "FlickTV"
+        const val TAG = "VicioTV"
 
         /** The app's background, zinc-950 (res/values/colors.xml, the web theme's --background). */
         val BACKGROUND = Color.rgb(0x09, 0x09, 0x0B)
 
         /**
-         * flick://movie/123-title (or series/anime, optionally /season-1/episode-2)
+         * vicio://movie/123-title (or series/anime, optionally /season-1/episode-2)
          * → "/movie/123-title". Anything else is ignored: the link only picks a page.
          */
         fun launchPathOf(intent: Intent?): String? {
             val uri: Uri = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.data ?: return null
-            if (uri.scheme != "flick") return null
+            if (uri.scheme != "vicio") return null
             val path = "/" + listOfNotNull(uri.host, uri.path?.trim('/')?.takeIf { it.isNotEmpty() }).joinToString("/")
             return path.takeIf { LAUNCH_PATH.matches(it) }
         }

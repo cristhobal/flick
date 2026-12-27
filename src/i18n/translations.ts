@@ -408,7 +408,7 @@ export function isLang(value: unknown): value is Lang {
 export function detectLanguage(): Lang {
   if (typeof navigator === "undefined") return "en"
   try {
-    const stored = localStorage.getItem("flick-lang")?.split("-")[0]?.toLowerCase()
+    const stored = localStorage.getItem("vicio-lang")?.split("-")[0]?.toLowerCase()
     if (isLang(stored)) return stored
   } catch {
     // Storage can be unavailable in private or restricted contexts.
@@ -507,7 +507,7 @@ function currentGenreLang(lang: Lang): Lang {
   }
   if (typeof localStorage !== "undefined") {
     try {
-      const stored = localStorage.getItem("flick-lang")?.split("-")[0]?.toLowerCase()
+      const stored = localStorage.getItem("vicio-lang")?.split("-")[0]?.toLowerCase()
       if (isLang(stored)) return stored
     } catch {
       // Storage can be unavailable in private or restricted contexts.

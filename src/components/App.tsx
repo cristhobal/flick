@@ -13,7 +13,7 @@ import { castReceiver } from "@/lib/cast/receiver"
 // Registered at module scope so it's listening before any lazy-loaded page
 // (MovieDetailPage, PlayerPage, ...) gets a chance to fail its dynamic import.
 installPreloadErrorRecovery()
-// Remote-control navigation inside the Flick TV app (no-op in browsers).
+// Remote-control navigation inside the VICIO TV app (no-op in browsers).
 if (typeof window !== "undefined") {
   installTV()
   // VICIO Cast: the TV shows up on phones from the moment the app opens, not only in the player.
@@ -30,7 +30,7 @@ class AppErrorBoundary extends Component<{ children: ReactNode }, { message: str
   }
 
   componentDidCatch(error: unknown, info: ErrorInfo) {
-    console.error("Flick app error", error, info)
+    console.error("VICIO app error", error, info)
   }
 
   render() {

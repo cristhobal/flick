@@ -1,4 +1,4 @@
-// Serves Flick with the LOCAL library to the Android TV app, in production form:
+// Serves VICIO with the LOCAL library to the Android TV app, in production form:
 // one optimized bundle (~0.7 MB) instead of the dev server's 80+ unbundled
 // modules (~5 MB of debug React), which the TV box took seconds to parse.
 //
@@ -8,7 +8,7 @@
 // Browsers get the same page: at home, or anywhere through Tailscale (`tailscale serve`),
 // where VICIO WEB opens it while the disk is connected (src/lib/pc-link.ts).
 //
-// This only runs on this PC. The build goes to dist-tv/ (FLICK_TV_BUILD=1, see
+// This only runs on this PC. The build goes to dist-tv/ (VICIO_TV_BUILD=1, see
 // astro.config.mjs); the Vercel deployment builds dist/ without it and never
 // contains the local-library code or this server.
 //
@@ -39,7 +39,7 @@ if (existsSync(envFile)) {
 }
 
 if (process.argv.includes("--build")) {
-  console.log("Compilando Flick para el TV (dist-tv)…")
+  console.log("Compilando VICIO para el TV (dist-tv)…")
   const require = createRequire(import.meta.url)
   const astroPackage = require.resolve("astro/package.json")
   const { bin } = require(astroPackage)
@@ -47,7 +47,7 @@ if (process.argv.includes("--build")) {
   const result = spawnSync(process.execPath, [astroBin, "build"], {
     cwd: root,
     stdio: "inherit",
-    env: { ...process.env, FLICK_TV_BUILD: "1" },
+    env: { ...process.env, VICIO_TV_BUILD: "1" },
   })
   if (result.status !== 0) process.exit(result.status ?? 1)
 }
@@ -131,7 +131,7 @@ server.on("upgrade", (req, socket) => {
 })
 
 server.listen(port, "0.0.0.0", () => {
-  console.log(`\nFlick para el TV listo en el puerto ${port}:`)
+  console.log(`\nVICIO para el TV listo en el puerto ${port}:`)
   for (const addresses of Object.values(networkInterfaces())) {
     for (const address of addresses ?? []) {
       if (address.family === "IPv4" && !address.internal && /^(192\.168|10)\./.test(address.address)) {

@@ -53,7 +53,7 @@ function takeLink(): { back: boolean } {
 
 /** On the website: looks for the linked PC now, when the viewer comes back and every so often. */
 export function startPcLink() {
-  if (import.meta.env.DEV || __FLICK_LOCAL__ || isVicioApp()) return
+  if (import.meta.env.DEV || __VICIO_LOCAL__ || isVicioApp()) return
   const { back } = takeLink()
   if (!linkedPc()) return
 
@@ -93,7 +93,7 @@ export function startPcLink() {
 
 /** On the PC's page, in a browser: without the disk there's the website's catalog. The apps have their own screen. */
 export function hasWebCatalog(): boolean {
-  return __FLICK_LOCAL__ && !isVicioApp()
+  return __VICIO_LOCAL__ && !isVicioApp()
 }
 
 /** Leaves for the website, on the same page. False if it can't be reached either. */

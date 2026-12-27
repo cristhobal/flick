@@ -31,13 +31,13 @@
 // (the WebView's storage belongs to one origin; the PC's copy survives a new address,
 // cleared app data or another device). Deletions are kept as dated tombstones so a
 // merge can't resurrect what was cleared.
-const STORAGE_KEY = "flick-watch-progress"
-const WATCHED_STORAGE_KEY = "flick-watched-episodes"
-const CLEARED_STORAGE_KEY = "flick-watch-cleared"
+const STORAGE_KEY = "vicio-watch-progress"
+const WATCHED_STORAGE_KEY = "vicio-watched-episodes"
+const CLEARED_STORAGE_KEY = "vicio-watch-cleared"
 // Fired on this tab whenever progress is written or cleared, so views showing a
 // "Reproducir"/"Reanudar" label (detail page, hero, cards…) can refresh without
 // a full reload. `storage` events only fire in *other* tabs, hence this.
-export const WATCH_PROGRESS_EVENT = "flick:watch-progress"
+export const WATCH_PROGRESS_EVENT = "vicio:watch-progress"
 
 // Ignore the first few seconds so opening something and immediately backing
 // out doesn't leave a "continue watching" entry for it.

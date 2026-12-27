@@ -1,8 +1,8 @@
-// Shares the titles Flick features in its hero with the TV launcher (MyOS).
+// Shares the titles VICIO features in its hero with the TV launcher (MyOS).
 //
 // Only in local mode (the PC server): the page PUTs the hero pool, already
 // matched to TMDB, to /api/local-featured; MyOS reads it from there, shows the
-// titles in its own hero and opens them in Flick with a flick://<path> link
+// titles in its own hero and opens them in VICIO with a vicio://<path> link
 // (MainActivity → the page's router). The TMDB build never calls this.
 import type { Movie } from "@/lib/data"
 import { backdropUrl, tmdbMediaType } from "@/lib/data"

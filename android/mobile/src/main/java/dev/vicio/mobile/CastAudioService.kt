@@ -1,4 +1,4 @@
-package dev.flick.mobile
+package dev.vicio.mobile
 
 import androidx.annotation.OptIn
 import androidx.media3.common.ForwardingPlayer

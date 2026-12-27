@@ -218,7 +218,7 @@ export default function ScrollIndicator() {
     >
       <div
         ref={thumbRef}
-        className="flick-scroll-thumb absolute top-0 right-1 w-1.5 cursor-grab rounded-full opacity-0 transition-[opacity,background-color] duration-300 ease-out active:cursor-grabbing"
+        className="vicio-scroll-thumb absolute top-0 right-1 w-1.5 cursor-grab rounded-full opacity-0 transition-[opacity,background-color] duration-300 ease-out active:cursor-grabbing"
         style={{ willChange: "transform" }}
       />
     </div>

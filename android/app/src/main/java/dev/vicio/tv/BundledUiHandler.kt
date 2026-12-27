@@ -1,4 +1,4 @@
-package dev.flick.tv
+package dev.vicio.tv
 
 import android.content.res.AssetManager
 import android.webkit.WebResourceResponse

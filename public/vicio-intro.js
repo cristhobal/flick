@@ -30,7 +30,7 @@
   // The TV app draws this same opening itself (Opening.kt), smooth whatever the page is
   // doing: the page only tells it how the loading goes. #vicio-intro stays while it's on,
   // for those who wait for it (tv.ts, TvHome).
-  var app = window.FlickTV
+  var app = window.VicioTV
   if (app && app.openingActive) {
     if (!app.openingActive()) return
     var held = document.createElement("div")
@@ -155,7 +155,7 @@
   requestAnimationFrame(function () {
     requestAnimationFrame(function () {
       try {
-        if (window.FlickTV && window.FlickTV.introShown) window.FlickTV.introShown()
+        if (window.VicioTV && window.VicioTV.introShown) window.VicioTV.introShown()
         if (window.VicioApp && window.VicioApp.introShown) window.VicioApp.introShown()
       } catch (_) {}
     })

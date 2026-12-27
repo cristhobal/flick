@@ -14,7 +14,7 @@
 // subtitle (value: track index or null), open (value: { relPath, position? } — a
 // file of /api/local-library), home. Track indexes: /api/local-video-info.
 //
-// Only from this PC (loopback) and with the token in .flick-data/remote-token.txt,
+// Only from this PC (loopback) and with the token in .vicio-data/remote-token.txt,
 // sent as the X-Vicio-Remote header. A custom header also means a web page can't
 // fire these requests at localhost on its own: the browser would need a CORS
 // preflight, which this route never approves.
@@ -24,7 +24,7 @@ import { dirname, resolve } from "node:path"
 import { phoneHandoff, phoneList, phoneToTv, remoteCommand, remoteStatus } from "./cast-hub.mjs"
 
 const PREFIX = "/api/remote/"
-const TOKEN_FILE = resolve(process.cwd(), ".flick-data", "remote-token.txt")
+const TOKEN_FILE = resolve(process.cwd(), ".vicio-data", "remote-token.txt")
 const ACTIONS = new Set(["play", "pause", "seek", "skip", "audio", "subtitle", "open", "home"])
 const MAX_BODY = 16 * 1024
 

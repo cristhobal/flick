@@ -1,7 +1,7 @@
 // Playback measurements, the same for every way a file plays (web player, server
 // remux, native TV player): they are read off the <video> element's own media events,
 // which the native stand-in (native-video.ts) fires too. One record per session goes
-// to the server (/api/local-playback-metrics → .flick-data/playback-metrics.jsonl),
+// to the server (/api/local-playback-metrics → .vicio-data/playback-metrics.jsonl),
 // so modes, files and devices can be compared under the same rules:
 //
 // - startupMs: from the first play request to the first "playing";

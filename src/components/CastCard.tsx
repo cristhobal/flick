@@ -10,7 +10,7 @@ import { IMG_URL } from "@/lib/tmdb"
 import { useI18n } from "@/i18n/I18nProvider"
 import { useScrollViewport } from "@/lib/scroll-container"
 
-const PREVIEW_OPEN_EVENT = "flick:movie-preview-open"
+const PREVIEW_OPEN_EVENT = "vicio:movie-preview-open"
 
 interface CastCardProps {
   actor: TMDbCast

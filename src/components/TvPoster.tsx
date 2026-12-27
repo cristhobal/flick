@@ -54,8 +54,8 @@ function TvPoster({ movie, onPlay, onDetails, index = 0, progressRatio: given }:
       setDimmed(true)
       setPreview(poster)
     }
-    poster.addEventListener("flick:tv-longpress", open)
-    return () => poster.removeEventListener("flick:tv-longpress", open)
+    poster.addEventListener("vicio:tv-longpress", open)
+    return () => poster.removeEventListener("vicio:tv-longpress", open)
   }, [])
 
   // What the card says is worked out exactly as MovieCard does.

@@ -353,7 +353,7 @@ const STREAM_POLL_MS = 700
 
 // Downloads a PGS track and keeps `cuesRef.current` filled in as data arrives. The
 // server extracts in the background, so it answers with whatever exists so far
-// (`X-Flick-Complete: 0`) until the whole track is on disk; this keeps asking for the
+// (`X-Vicio-Complete: 0`) until the whole track is on disk; this keeps asking for the
 // bytes after what it already has. The ref is mutated in place (never replaced) so a
 // renderer polling it each frame sees new cues without React re-rendering.
 export function usePgsSubtitles(url: string | null) {
@@ -390,7 +390,7 @@ export function usePgsSubtitles(url: string | null) {
             if (cancelled) return
             received += bytes.length
             if (bytes.length > 0) parser.push(bytes)
-            if (response.headers.get("X-Flick-Complete") === "1") return
+            if (response.headers.get("X-Vicio-Complete") === "1") return
             if (bytes.length > 0) delay = STREAM_POLL_MS
           }
         } catch {

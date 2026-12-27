@@ -1,4 +1,4 @@
-package dev.flick.tv
+package dev.vicio.tv
 
 import android.annotation.SuppressLint
 import android.content.Context

@@ -1,5 +1,5 @@
 // Keeps the watch history (watch-progress.ts) on the PC too, through
-// /api/local-progress (scripts/local-media-server.mjs → .flick-data/watch-history.json).
+// /api/local-progress (scripts/local-media-server.mjs → .vicio-data/watch-history.json).
 //
 // localStorage alone belongs to one origin: the TV app reaches the PC by its address,
 // so a new address, cleared app data or another device started from nothing. Here:

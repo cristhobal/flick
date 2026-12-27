@@ -3,7 +3,7 @@
 // While its opening is on screen the TV app loads the artwork of the whole library
 // (src/lib/tv-preload.ts), over 700 images. Asking TMDB for them one by one kept the
 // box's four small cores busy for 20 s; this PC gets them instead, keeps them on its
-// own disk (.flick-data/artwork) and sends them down one connection. The app holds them
+// own disk (.vicio-data/artwork) and sends them down one connection. The app holds them
 // in memory (Artwork.kt): nothing is written to the box.
 //
 //   POST /api/artwork        ["/w342/abc.jpg", …]   (TMDB size + file)
@@ -17,7 +17,7 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 const TMDB_IMAGES = "https://image.tmdb.org/t/p"
-const storeDir = join(fileURLToPath(new URL("..", import.meta.url)), ".flick-data", "artwork")
+const storeDir = join(fileURLToPath(new URL("..", import.meta.url)), ".vicio-data", "artwork")
 /** Only TMDB's own names: this is what reaches the disk and the network. */
 const IMAGE = /^\/(w\d{2,4}(?:_and_h\d{2,4}_bestv2)?)\/([A-Za-z0-9]{10,40}\.(?:jpg|png))$/
 const MAX_IMAGES = 4000

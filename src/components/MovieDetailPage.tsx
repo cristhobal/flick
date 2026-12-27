@@ -131,7 +131,7 @@ export default function MovieDetailPage({
 }: MovieDetailPageProps) {
   const [imgLoaded, setImgLoaded] = useState(false)
   const { lang, t } = useI18n()
-  // Flick TV app: the same data, laid out for the TV (TvDetail).
+  // VICIO TV app: the same data, laid out for the TV (TvDetail).
   const tv = useSyncExternalStore(noSubscribe, isTV, () => false)
   const [selectedSeason, setSelectedSeason] = useState(1)
   const [creativeCredits, setCreativeCredits] = useState(() => preloadedCredits(movie, lang))
@@ -355,7 +355,7 @@ export default function MovieDetailPage({
   // credit) is informational only — never offer to "play" a YouTube trailer for it,
   // only an actual local file counts as playable. Production/TMDB mode keeps the
   // trailer fallback as-is.
-  const detailMovie = creativeCredits?.trailerUrl && !isLocalPlayback && !import.meta.env.DEV && !__FLICK_LOCAL__
+  const detailMovie = creativeCredits?.trailerUrl && !isLocalPlayback && !import.meta.env.DEV && !__VICIO_LOCAL__
     ? { ...movie, trailerUrl: creativeCredits.trailerUrl }
     : movie
   const canPlay = isPlayableMovie(detailMovie)

@@ -12,16 +12,16 @@ import { localMediaDevPlugin } from "./scripts/local-media-server.mjs"
 // code path is local-dev-only and never reached in production. Swap ass-renderer.ts
 // for a no-op stub with the same exports during the build so Rollup never has to
 // resolve jassub at all — dev keeps the real implementation untouched.
-// `FLICK_TV_BUILD=1 astro build` (scripts/tv-server.mjs): a production build of the
+// `VICIO_TV_BUILD=1 astro build` (scripts/tv-server.mjs): a production build of the
 // LOCAL library for the Android TV app, served from this PC only — into dist-tv/,
 // never dist/, so the Vercel deployment (TMDB) is untouched.
-const tvBuild = process.env.FLICK_TV_BUILD === "1"
+const tvBuild = process.env.VICIO_TV_BUILD === "1"
 
 function assRendererProdStubPlugin() {
   let isBuild = false
   const stubPath = fileURLToPath(new URL("./src/lib/ass-renderer.prod-stub.ts", import.meta.url))
   return {
-    name: "flick-ass-renderer-prod-stub",
+    name: "vicio-ass-renderer-prod-stub",
     configResolved(/** @type {{ command: string }} */ config) {
       isBuild = config.command === "build"
     },
@@ -44,7 +44,7 @@ function assRendererProdStubPlugin() {
 function spaFallbackDevPlugin() {
   /** @type {import("vite").Plugin} */
   const plugin = {
-    name: "flick-spa-fallback-dev",
+    name: "vicio-spa-fallback-dev",
     apply: "serve",
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
@@ -74,7 +74,7 @@ export default defineConfig({
   ...(tvBuild ? { outDir: "./dist-tv" } : {}),
   vite: {
     // true only in the TV build: picks the local catalog (see src/lib/use-catalog.ts).
-    define: { __FLICK_LOCAL__: JSON.stringify(tvBuild) },
+    define: { __VICIO_LOCAL__: JSON.stringify(tvBuild) },
     ...(tvBuild ? { worker: { format: "es" } } : {}),
     // localMediaDevPlugin and spaFallbackDevPlugin both use apply: "serve", so they
     // only attach to `astro dev` and are fully absent from `astro build` / prod.

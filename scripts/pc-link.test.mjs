@@ -40,7 +40,7 @@ async function open(url, { linked, pc = { disk: true }, accept = true, app = fal
   const on = (type, listener) => (page.listeners[type] ??= []).push(listener)
   const define = (name, value) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
   define("__env", { DEV: false })
-  define("__FLICK_LOCAL__", local)
+  define("__VICIO_LOCAL__", local)
   define("__app", app)
   define("location", location)
   define("localStorage", {

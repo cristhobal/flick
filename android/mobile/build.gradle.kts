@@ -6,11 +6,11 @@ plugins {
 // module adds what a page can't do with the screen off: VICIO Cast's session,
 // shared clock and the phone-side audio player (picture on the TV, sound here).
 android {
-    namespace = "dev.flick.mobile"
+    namespace = "dev.vicio.mobile"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "dev.flick.mobile"
+        applicationId = "dev.vicio.mobile"
         minSdk = 26
         targetSdk = 36
         versionCode = 1

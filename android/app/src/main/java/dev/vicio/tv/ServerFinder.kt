@@ -1,12 +1,10 @@
-package dev.flick.mobile
+package dev.vicio.tv
 
 import android.content.Context
-import android.net.ConnectivityManager
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import java.net.HttpURLConnection
-import java.net.Inet4Address
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URL
@@ -15,17 +13,27 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
- * Finds VICIO's server on the PC (the same search as the TV app's
- * ServerFinder): the last one found first, otherwise every address of the
- * local /24 network on its ports, in parallel; a candidate only counts if it
- * answers VICIO's own /api/local-prefs.
+ * Finds the VICIO dev server (`pnpm dev:host`) on the home network.
+ *
+ * The last server found is tried first (one quick request). Otherwise every
+ * address of the local /24 network is tried on Astro's ports with a short
+ * connect timeout, in parallel (~1–2 s), and a candidate only counts if it
+ * answers VICIO's own `/api/local-prefs` endpoint. Results come back on the
+ * main thread.
  */
-class ServerFinder(context: Context) {
+class ServerFinder(private val context: Context) {
 
-    private val appContext = context.applicationContext
-    private val prefs = appContext.getSharedPreferences("vicio", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences("vicio", Context.MODE_PRIVATE)
     private val main = Handler(Looper.getMainLooper())
     private val pool = Executors.newFixedThreadPool(64)
+
+    fun findSaved(done: (String?) -> Unit) {
+        pool.execute {
+            val saved = prefs.getString(KEY_SERVER, null)
+            val found = saved?.takeIf(::isVicio)
+            main.post { done(found) }
+        }
+    }
 
     fun find(done: (String?) -> Unit) {
         Thread {
@@ -36,7 +44,7 @@ class ServerFinder(context: Context) {
     }
 
     private fun scan(): String? {
-        val self = localAddress() ?: return null
+        val self = MainActivity.localAddress(context) ?: return null
         val bytes = self.address
         val prefix = "${bytes[0].toInt() and 255}.${bytes[1].toInt() and 255}.${bytes[2].toInt() and 255}"
         val own = bytes[3].toInt() and 255
@@ -47,7 +55,9 @@ class ServerFinder(context: Context) {
             for (host in 1..254) {
                 if (host == own) continue
                 val address = "$prefix.$host"
-                completion.submit { if (portOpen(address, port)) "http://$address:$port/".takeIf(::isVicio) else null }
+                completion.submit {
+                    if (portOpen(address, port)) "http://$address:$port/".takeIf(::isVicio) else null
+                }
                 pending++
             }
         }
@@ -59,18 +69,12 @@ class ServerFinder(context: Context) {
             pending--
             val url = runCatching { result.get() }.getOrNull()
             if (url != null) {
-                Log.i(TAG, "found $url in ${System.currentTimeMillis() - started} ms")
+                Log.i(MainActivity.TAG, "found $url in ${System.currentTimeMillis() - started} ms")
                 return url
             }
         }
-        Log.i(TAG, "no VICIO server on $prefix.0/24")
+        Log.i(MainActivity.TAG, "no VICIO server on $prefix.0/24 (${System.currentTimeMillis() - started} ms)")
         return null
-    }
-
-    private fun localAddress(): Inet4Address? {
-        val connectivity = appContext.getSystemService(ConnectivityManager::class.java)
-        val link = connectivity.getLinkProperties(connectivity.activeNetwork) ?: return null
-        return link.linkAddresses.map { it.address }.filterIsInstance<Inet4Address>().firstOrNull { it.isSiteLocalAddress }
     }
 
     private fun portOpen(host: String, port: Int): Boolean = runCatching {
@@ -83,15 +87,18 @@ class ServerFinder(context: Context) {
         connection.connectTimeout = CONNECT_TIMEOUT_MS
         connection.readTimeout = 2500
         try {
-            connection.responseCode == 200 && connection.inputStream.bufferedReader().use { it.readText() }.contains("\"prefs\"")
+            connection.responseCode == 200 &&
+                connection.inputStream.bufferedReader().use { it.readText() }.contains("\"prefs\"")
         } finally {
             connection.disconnect()
         }
     }.getOrDefault(false)
 
+    fun shutdown() = pool.shutdownNow()
+
     private companion object {
-        const val TAG = "VicioMobile"
         const val KEY_SERVER = "server"
+        /** Astro dev server; it moves to the next port when one is taken. */
         val PORTS = listOf(4321, 4322)
         const val CONNECT_TIMEOUT_MS = 400
         const val SCAN_BUDGET_MS = 4000L

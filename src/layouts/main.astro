@@ -64,16 +64,32 @@ import { TooltipProvider } from "@/components/ui/tooltip"
     <style is:global>
       html[data-i18n-loading] body { visibility: visible; }
     </style>
+    <!-- Before anything reads them: what this browser saved under the app's former name. -->
+    <script is:inline>
+      (function() {
+        ["localStorage", "sessionStorage"].forEach(function(name) {
+          try {
+            var store = window[name]
+            Object.keys(store).forEach(function(key) {
+              if (key.indexOf("flick") !== 0) return
+              var renamed = "vicio" + key.slice(5)
+              if (store.getItem(renamed) === null) store.setItem(renamed, store.getItem(key))
+              store.removeItem(key)
+            })
+          } catch (_) {}
+        })
+      })()
+    </script>
     <script is:inline>
       (function() {
         try {
           var supported = ["en", "es", "fr", "hi", "zh"]
-          var stored = (localStorage.getItem("flick-lang") || "").split("-")[0].toLowerCase()
+          var stored = (localStorage.getItem("vicio-lang") || "").split("-")[0].toLowerCase()
           var lang = supported.includes(stored) ? stored : (navigator.language || "").split("-")[0].toLowerCase()
           if (!supported.includes(lang)) lang = "en"
-          localStorage.setItem("flick-lang", lang)
+          localStorage.setItem("vicio-lang", lang)
           document.documentElement.lang = lang
-          document.cookie = "flick-lang=" + lang + "; path=/; max-age=31536000; samesite=lax"
+          document.cookie = "vicio-lang=" + lang + "; path=/; max-age=31536000; samesite=lax"
           var localeMap = { en: "en_US", es: "es_MX", fr: "fr_FR", hi: "hi_IN", zh: "zh_CN" }
           var ogLocale = document.querySelector('meta[property="og:locale"]')
           if (ogLocale) ogLocale.setAttribute("content", localeMap[lang] || "en_US")
@@ -82,9 +98,9 @@ import { TooltipProvider } from "@/components/ui/tooltip"
     </script>
     <script is:inline>
       (function() {
-        // The apps (TV: FlickTV, phone: VicioMobile) are called Vicio; the website, VICIO WEB.
+        // The apps (TV: VicioTV, phone: VicioMobile) are called Vicio; the website, VICIO WEB.
         // `?tv` previews the TV layout in a desktop browser.
-        var tv = /FlickTV/.test(navigator.userAgent) || /[?&]tv(=|&|$)/.test(location.search);
+        var tv = /VicioTV/.test(navigator.userAgent) || /[?&]tv(=|&|$)/.test(location.search);
         if (tv || /VicioMobile/.test(navigator.userAgent)) document.title = "Vicio";
         if (!tv) return;
         // Vicio's TV app (Android TV WebView): 10-foot layout, see src/lib/tv.ts.
@@ -105,7 +121,7 @@ import { TooltipProvider } from "@/components/ui/tooltip"
     <script is:inline>
       (function() {
         try {
-          var saved = localStorage.getItem("flick-theme");
+          var saved = localStorage.getItem("vicio-theme");
           // TV: dark unless chosen otherwise (the box may report light).
           if (!saved && document.documentElement.hasAttribute("data-tv")) saved = "dark";
           var isLight = saved
@@ -117,7 +133,7 @@ import { TooltipProvider } from "@/components/ui/tooltip"
       (function() {
         try {
           window.matchMedia("(prefers-color-scheme: light)").addEventListener("change", function(e) {
-            if (!localStorage.getItem("flick-theme")) {
+            if (!localStorage.getItem("vicio-theme")) {
               document.documentElement.classList.toggle("light", e.matches);
             }
           });

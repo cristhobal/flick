@@ -1,6 +1,6 @@
 // End-to-end checks of the TV player against a stand-in for the Android app's
-// native player (window.FlickTV), in headless Chrome. The page and the library come
-// from a running Flick server (the TV build: `FLICK_TV_BUILD=1 astro build`, then
+// native player (window.VicioTV), in headless Chrome. The page and the library come
+// from a running VICIO server (the TV build: `VICIO_TV_BUILD=1 astro build`, then
 // scripts/tv-server.mjs); nothing here touches a real device.
 //
 //   node scripts/player-e2e.mjs [http://127.0.0.1:4321/?tv]
@@ -31,9 +31,9 @@ const MOCK = `(() => {
   const caps = { video: { "video/avc": dec("avc"), "video/hevc": dec("hevc"), "video/x-vnd.on2.vp9": dec("vp9") }, audio: { platform: ["audio/mp4a-latm", "audio/opus", "audio/vorbis", "audio/flac", "audio/mpeg", "audio/raw"], ffmpeg: ["audio/ac3", "audio/eac3", "audio/vnd.dts", "audio/true-hd"], passthrough: [] }, sdk: 34, model: "mock" }
   let st = { type: "state", state: "idle", position: 0, duration: 0, buffered: 0, playWhenReady: false, playing: false, rate: 1, width: 0, height: 0, dropped: 0 }
   let timer = 0, ready = 0
-  const emit = () => window.__flickNative && window.__flickNative({ ...st })
+  const emit = () => window.__vicioNative && window.__vicioNative({ ...st })
   const tick = () => { if (st.playing) st.position += 0.25; emit() }
-  window.FlickTV = {
+  window.VicioTV = {
     source: () => "pc", introShown() {}, takeLaunchPath: () => "",
     nativeCapabilities: () => JSON.stringify(caps),
     nativeLoad(url, start, audio, subIdx, subId, play) {
@@ -53,7 +53,7 @@ const MOCK = `(() => {
 })()`
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-const profile = mkdtempSync(join(tmpdir(), "flick-e2e-"))
+const profile = mkdtempSync(join(tmpdir(), "vicio-e2e-"))
 const chrome = spawn(CHROME, ["--headless=new", `--remote-debugging-port=${PORT}`, `--user-data-dir=${profile}`, "--window-size=1920,1080", "about:blank"], { stdio: "ignore" })
 let targets
 for (let i = 0; i < 80; i++) {
@@ -89,7 +89,7 @@ const waitFor = async (pred, ms) => {
 }
 const player = () => js(`(() => { const v = document.querySelector("video[data-native-video]") || document.querySelector("video"); const t = document.body.innerText;
   return v && { paused: v.paused, time: v.currentTime, duration: v.duration, native: v.hasAttribute("data-native-video"), pauseCard: /En pausa|Paused/.test(t) } })()`)
-const progress = () => js(`JSON.parse(localStorage.getItem("flick-watch-progress") || "{}")`)
+const progress = () => js(`JSON.parse(localStorage.getItem("vicio-watch-progress") || "{}")`)
 
 let failures = 0
 const result = (name, ok, detail = "") => {
@@ -210,7 +210,7 @@ try {
 
   // ---- The native player failing: fallback, no crash ----
   await waitFor(async () => { const p = await player(); return p && !p.paused }, READY_MS + 3000)
-  await js(`window.__flickNative && window.__flickNative({ type: "error", message: "mock decoder failure" })`)
+  await js(`window.__vicioNative && window.__vicioNative({ type: "error", message: "mock decoder failure" })`)
   const fellBack = await waitFor(async () => (await log()).some((l) => / stop$/.test(l)), 4000)
   await sleep(1000)
   const alive = await js("!!document.querySelector('video')")

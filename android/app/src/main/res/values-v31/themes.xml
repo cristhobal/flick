@@ -4,7 +4,7 @@
          with the app's icon in it: a second V, at another size, that blinked
          into the app's (MainActivity's splash). It stays plain here, the app's
          background only; the V on screen is the app's from its first frame. -->
-    <style name="Theme.Flick" parent="android:Theme.Material.NoActionBar">
+    <style name="Theme.Vicio" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/vicio_background</item>
         <item name="android:windowFullscreen">true</item>
         <item name="android:windowContentOverlay">@null</item>

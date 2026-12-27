@@ -506,7 +506,7 @@ export default function LocalVideoPlayer({
   // Remux mode (see the header): containers browsers can't open, or a native <video>
   // that errored out and needs the ffmpeg pipeline as a fallback.
   const [nativeFailed, setNativeFailed] = useState(false)
-  // Flick TV app: the box's own player, when it can decode the file (native-video.ts).
+  // VICIO TV app: the box's own player, when it can decode the file (native-video.ts).
   // Decided per file from the box's decoders: the original plays natively, a video it
   // can't decode in hardware is converted by the server (remux), anything else stays
   // on the web path. A native failure falls back to the server too (nativeFailed).
@@ -610,7 +610,7 @@ export default function LocalVideoPlayer({
   }, [])
 
   const [debugSync] = useState(
-    () => typeof window !== "undefined" && window.localStorage.getItem("flick:debug-sync") === "1"
+    () => typeof window !== "undefined" && window.localStorage.getItem("vicio:debug-sync") === "1"
   )
 
   useEffect(() => {
@@ -1536,7 +1536,7 @@ export default function LocalVideoPlayer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [contentId, seriesId])
 
-  // ---- Native playback (Flick TV app) ----
+  // ---- Native playback (VICIO TV app) ----
   // The <video> becomes the native player's stand-in as soon as the file's facts say
   // so, and the file is opened once the saved audio track is known, at the resume
   // point, so the player buffers from where playback will start. Nothing plays the
@@ -2499,7 +2499,7 @@ export default function LocalVideoPlayer({
     chromeVisibleRef.current = chromeVisible
   }, [chromeVisible])
 
-  // Remote control (Flick TV app). With the controls hidden: OK pauses or
+  // Remote control (VICIO TV app). With the controls hidden: OK pauses or
   // resumes, left/right skip, up/down bring the controls up on the play
   // button. With them showing, the arrows move between the controls (the TV
   // focus layer) and any key keeps them up. Media keys work either way.

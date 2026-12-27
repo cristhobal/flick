@@ -21,7 +21,7 @@ import { episodeRefOf } from "@/lib/watch-progress"
 import { focusElement, isTV } from "@/lib/tv"
 
 
-const PREVIEW_OPEN_EVENT = "flick:movie-preview-open"
+const PREVIEW_OPEN_EVENT = "vicio:movie-preview-open"
 const PREVIEW_VIEWPORT_PADDING = 12
 
 /**
@@ -334,7 +334,7 @@ export default function MovieCard({
   }
 
   // TV: no mouse to hover with, so holding OK on the card opens the preview
-  // (src/lib/tv.ts fires flick:tv-longpress), like MyOS's app options. The
+  // (src/lib/tv.ts fires vicio:tv-longpress), like MyOS's app options. The
   // remote then moves inside it; Back closes it and returns to the card.
   const posterRef = useRef<HTMLDivElement>(tvAnchor ?? null)
   const [tvOpen, setTvOpen] = useState(false)
@@ -361,8 +361,8 @@ export default function MovieCard({
       setShowExpanded(true)
     }
     if (tvAnchor) return open()
-    card.addEventListener("flick:tv-longpress", open)
-    return () => card.removeEventListener("flick:tv-longpress", open)
+    card.addEventListener("vicio:tv-longpress", open)
+    return () => card.removeEventListener("vicio:tv-longpress", open)
   }, [tvAnchor])
 
   // Closed, however it was: TvPoster takes this away.

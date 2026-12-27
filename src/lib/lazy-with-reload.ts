@@ -17,7 +17,7 @@ import { lazy, type ComponentType } from "react"
 // instead of recovering. Use a short cooldown instead — every failure more than a
 // couple seconds after the last auto-reload gets its own fresh attempt, while still
 // guarding against a true infinite reload loop for a genuinely broken deployment.
-const LAST_RELOAD_KEY = "flick:chunk-reload-at"
+const LAST_RELOAD_KEY = "vicio:chunk-reload-at"
 const RELOAD_COOLDOWN_MS = 4000
 
 function canAutoReload(): boolean {

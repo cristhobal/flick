@@ -1,5 +1,5 @@
-// Android TV support: the Flick TV app (android/) loads this same UI in a
-// WebView whose user agent ends in "FlickTV". There is no mouse or touch, only
+// Android TV support: the VICIO TV app (android/) loads this same UI in a
+// WebView whose user agent ends in "VicioTV". There is no mouse or touch, only
 // a remote with arrows, OK and Back, so on TV:
 //
 // - <html data-tv> switches on the 10-foot styles in global.css (bigger type,
@@ -9,13 +9,13 @@
 // - OK clicks the focused control; on a text field it opens the keyboard.
 //   Holding OK on a control marked `data-tv-longpress` (a movie card) does
 //   what hovering does with a mouse, like MyOS's app options: after 500 ms it
-//   fires `flick:tv-longpress` on it instead of clicking.
+//   fires `vicio:tv-longpress` on it instead of clicking.
 // - Back (sent by the app) closes the open menu or dialog, else goes back a
 //   page, and only leaves the app on the home screen.
 //
 // Nothing here runs in a normal browser.
 
-interface FlickTVHost {
+interface VicioTVHost {
   showKeyboard?: () => void
   /** Closes the app (after "Leave Vicio?" — TvExitDialog). */
   exitApp?: () => void
@@ -31,7 +31,7 @@ interface FlickTVHost {
 
 declare global {
   interface Window {
-    FlickTV?: FlickTVHost
+    VicioTV?: VicioTVHost
     /** The app has something to show: the TV opening can end (vicio-intro.js). */
     __vicioReady?: boolean
     /** How much of what the app loads is in (0–1): the opening fills with it. */
@@ -39,15 +39,15 @@ declare global {
     /** Called by the app while it gets artwork (tv-preload.ts). */
     __vicioArtwork?: (id: number, settled: number, ended: boolean) => void
     /** Called by the app on Back; false lets the app close. */
-    __flickTvBack?: () => boolean
+    __vicioTvBack?: () => boolean
   }
 }
 
-/** The title path the TV app was opened on (flick://…), or null. Read once. */
+/** The title path the TV app was opened on (vicio://…), or null. Read once. */
 export function takeLaunchPath(): string | null {
   if (typeof window === "undefined") return null
   try {
-    return window.FlickTV?.takeLaunchPath?.() || null
+    return window.VicioTV?.takeLaunchPath?.() || null
   } catch {
     return null
   }
@@ -67,7 +67,7 @@ export function reportVicioProgress(done: number) {
 
 /** VICIO's own apps (TV and phone), not VICIO WEB in a browser. */
 export function isVicioApp(): boolean {
-  return typeof document !== "undefined" && (isTV() || /FlickTV|VicioMobile/.test(navigator.userAgent))
+  return typeof document !== "undefined" && (isTV() || /VicioTV|VicioMobile/.test(navigator.userAgent))
 }
 
 export function isTV(): boolean {
@@ -565,7 +565,7 @@ function fireLongPress(target: HTMLElement) {
   // The held key keeps sending Enter; it must not press what opens.
   suppressEnter = true
   window.clearTimeout(suppressTimer)
-  target.dispatchEvent(new CustomEvent("flick:tv-longpress", { bubbles: true }))
+  target.dispatchEvent(new CustomEvent("vicio:tv-longpress", { bubbles: true }))
 }
 
 function armLongPress(target: HTMLElement, delay: number) {
@@ -652,7 +652,7 @@ function onKeyDown(event: KeyboardEvent) {
   }
   if (event.key === "Enter" && active instanceof HTMLElement && active !== document.body) {
     if (isTextField(active)) {
-      window.FlickTV?.showKeyboard?.()
+      window.VicioTV?.showKeyboard?.()
       return
     }
     // Buttons and links click on Enter by themselves; other focusable
@@ -678,7 +678,7 @@ function back(): boolean {
   // The player is always full screen on the TV: Back leaves it (below), like the
   // streaming apps, instead of shrinking it into the page.
   // A screen without its own URL (the search) handles Back itself.
-  if (!window.dispatchEvent(new Event("flick:tv-back", { cancelable: true }))) return true
+  if (!window.dispatchEvent(new Event("vicio:tv-back", { cancelable: true }))) return true
   if (location.pathname !== "/" && history.length > 1) {
     history.back()
     return true
@@ -689,13 +689,13 @@ function back(): boolean {
     return true
   }
   // Home screen: ask before leaving (TvExitDialog); without it, the app closes.
-  if (!window.dispatchEvent(new Event("flick:tv-exit", { cancelable: true }))) return true
+  if (!window.dispatchEvent(new Event("vicio:tv-exit", { cancelable: true }))) return true
   return false
 }
 
 /** Closes the TV app. */
 export function exitApp() {
-  window.FlickTV?.exitApp?.()
+  window.VicioTV?.exitApp?.()
 }
 
 let installed = false
@@ -707,7 +707,7 @@ export function installTV() {
   window.addEventListener("keydown", onEnterCapture, true)
   window.addEventListener("keyup", onKeyUp, true)
   window.addEventListener("keydown", onKeyDown)
-  window.__flickTvBack = back
+  window.__vicioTvBack = back
   watchPage()
   // A control removed under the focus (page change) leaves it on <body>;
   // remember where it was so the next arrow starts nearby.

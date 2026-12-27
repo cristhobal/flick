@@ -15,8 +15,8 @@ const I18nContext = createContext<I18nContextValue | null>(null)
 
 function applyLanguage(lang: Lang) {
   if (typeof window === "undefined") return
-  try { localStorage.setItem("flick-lang", lang) } catch { /* Storage can be disabled. */ }
-  document.cookie = `flick-lang=${lang}; path=/; max-age=31536000; samesite=lax`
+  try { localStorage.setItem("vicio-lang", lang) } catch { /* Storage can be disabled. */ }
+  document.cookie = `vicio-lang=${lang}; path=/; max-age=31536000; samesite=lax`
   document.documentElement.lang = lang
 }
 
