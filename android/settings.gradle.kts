@@ -14,7 +14,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "FlickTV"
+rootProject.name = "VicioTV"
 include(":app")
 // VICIO for phones: the same UI, plus VICIO Cast (picture on the TV, sound on the phone).
 include(":mobile")

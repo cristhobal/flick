@@ -24,9 +24,9 @@ import numpy as np
 from faster_whisper import WhisperModel
 from faster_whisper.vad import VadOptions, get_speech_timestamps
 
-MODEL = os.environ.get("FLICK_WHISPER_MODEL", "small")
-MODELS_DIR = os.environ.get("FLICK_WHISPER_MODELS", r"D:\Dev\Caches\whisper")
-FFMPEG = os.environ.get("FLICK_FFMPEG", "ffmpeg")
+MODEL = os.environ.get("VICIO_WHISPER_MODEL", "small")
+MODELS_DIR = os.environ.get("VICIO_WHISPER_MODELS", r"D:\Dev\Caches\whisper")
+FFMPEG = os.environ.get("VICIO_FFMPEG", "ffmpeg")
 CLIP_S = 30
 MIN_SPEECH_S = 4  # a clip of music or silence makes Whisper guess (usually "en" at ~0.35)
 WANTED_CLIPS = 4

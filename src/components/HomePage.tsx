@@ -5,7 +5,7 @@ import { useState, useMemo, useCallback, useEffect, useRef, useSyncExternalStore
 import Header from "@/components/Header"
 import HeroSection from "@/components/HeroSection"
 import MovieCarousel from "@/components/MovieCarousel"
-import FlickTextLoader from "@/components/FlickTextLoader"
+import VicioTextLoader from "@/components/VicioTextLoader"
 import LibraryUnavailableScreen from "@/components/LibraryUnavailableScreen"
 import { Spinner } from "@/components/ui/spinner"
 import { useCatalog } from "@/lib/use-catalog"
@@ -193,7 +193,7 @@ export default function HomePage() {
   const [categoryType, setCategoryType] = useState<"movie" | "series" | "anime">("movie")
   const [categoryGenre, setCategoryGenre] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState("")
-  // Flick TV app: its own home layout (TvHome).
+  // VICIO TV app: its own home layout (TvHome).
   const tv = useSyncExternalStore(noSubscribe, isTV, () => false)
   // TV: the search screen was opened from the header and stays until closed.
   const searchScreenRef = useRef(false)
@@ -272,7 +272,7 @@ export default function HomePage() {
   }, [t])
 
   // ---- Genre affinity tracking (localStorage) ----
-  const AFFINITY_KEY = "flick-genre-affinity"
+  const AFFINITY_KEY = "vicio-genre-affinity"
   const getAffinity = useCallback((): Record<string, number> => {
     try {
       const raw = localStorage.getItem(AFFINITY_KEY)
@@ -341,7 +341,7 @@ export default function HomePage() {
 
   // Local mode: the TV launcher (MyOS) features the same titles in its hero.
   useEffect(() => {
-    if (!(import.meta.env.DEV || __FLICK_LOCAL__) || scoredHeroCandidates.length === 0) return
+    if (!(import.meta.env.DEV || __VICIO_LOCAL__) || scoredHeroCandidates.length === 0) return
     publishFeatured(
       scoredHeroCandidates.map(({ item }) => item),
       (movie) => translateGenre(movie.genre.split(",")[0]?.trim() || "", lang),
@@ -455,7 +455,7 @@ export default function HomePage() {
       .find((genre) => slugifyTitle(genre) === genreSlug) || null
   }, [])
 
-  // Opened from the TV launcher on a title (flick://movie/123-…, MainActivity): the
+  // Opened from the TV launcher on a title (vicio://movie/123-…, MainActivity): the
   // router below reads the address, so the title's path goes there first.
   useEffect(() => {
     const open = () => {
@@ -465,8 +465,8 @@ export default function HomePage() {
       window.dispatchEvent(new PopStateEvent("popstate"))
     }
     open()
-    window.addEventListener("flick:launch-path", open)
-    return () => window.removeEventListener("flick:launch-path", open)
+    window.addEventListener("vicio:launch-path", open)
+    return () => window.removeEventListener("vicio:launch-path", open)
   }, [])
 
   useEffect(() => {
@@ -1144,7 +1144,7 @@ function LoadingScreen() {
   return (
     <div className="fixed inset-0 z-50 h-[100dvh] max-h-[100dvh] w-full overflow-hidden bg-black text-center overscroll-none touch-none">
       <div className="absolute left-1/2 top-1/2 flex -translate-x-1/2 -translate-y-1/2 items-center justify-center">
-        <FlickTextLoader />
+        <VicioTextLoader />
       </div>
     </div>
   )

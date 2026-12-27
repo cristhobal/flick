@@ -1,4 +1,4 @@
-package dev.flick.tv
+package dev.vicio.tv
 
 import androidx.annotation.OptIn
 import androidx.media3.common.C

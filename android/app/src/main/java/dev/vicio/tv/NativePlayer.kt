@@ -1,4 +1,4 @@
-package dev.flick.tv
+package dev.vicio.tv
 
 import android.content.Context
 import android.net.Uri
@@ -168,7 +168,7 @@ class NativePlayer(
     private fun httpFactory() = DefaultHttpDataSource.Factory()
         .setConnectTimeoutMs(8_000)
         .setReadTimeoutMs(20_000)
-        .setUserAgent("FlickTV/1")
+        .setUserAgent("VicioTV/1")
 
     /** Reads [url]'s Matroska layout ahead of its playback (the next episode). */
     fun prewarm(url: String) =
@@ -476,7 +476,7 @@ class NativePlayer(
     }
 
     companion object {
-        private const val TAG = "FlickTV"
+        private const val TAG = "VicioTV"
         private const val TICK_MS = 250L
 
         private val VIDEO_MIMES = listOf("video/avc", "video/hevc", "video/x-vnd.on2.vp9", "video/av01", "video/mpeg2", "video/mp4v-es")

@@ -1,4 +1,4 @@
-package dev.flick.tv
+package dev.vicio.tv
 
 import android.net.Uri
 import android.util.Log

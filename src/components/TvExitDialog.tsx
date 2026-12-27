@@ -1,7 +1,7 @@
 "use client"
 
 // "Leave Vicio?" — Back on the TV's home screen asks before closing the app, like
-// the streaming apps do. tv.ts fires `flick:tv-exit` when Back has nothing left to
+// the streaming apps do. tv.ts fires `vicio:tv-exit` when Back has nothing left to
 // go back to; this answers it (preventDefault: the app stays open) and asks. Back
 // again closes the question (it's a dialog: tv.ts sends it Escape). Nothing here
 // runs in a normal browser.
@@ -27,8 +27,8 @@ export default function TvExitDialog() {
       wasRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
       setOpen(true)
     }
-    window.addEventListener("flick:tv-exit", ask)
-    return () => window.removeEventListener("flick:tv-exit", ask)
+    window.addEventListener("vicio:tv-exit", ask)
+    return () => window.removeEventListener("vicio:tv-exit", ask)
   }, [tv])
 
   if (!tv) return null

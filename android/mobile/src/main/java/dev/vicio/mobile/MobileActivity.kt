@@ -1,4 +1,4 @@
-package dev.flick.mobile
+package dev.vicio.mobile
 
 import android.Manifest
 import android.annotation.SuppressLint
@@ -431,7 +431,7 @@ class MobileActivity : ComponentActivity() {
     }
 
     private companion object {
-        const val PIP_ACTION = "dev.flick.mobile.PIP_ACTION"
+        const val PIP_ACTION = "dev.vicio.mobile.PIP_ACTION"
         const val TAG = "VicioMobile"
         val BACKGROUND = Color.rgb(0x09, 0x09, 0x0B)
     }

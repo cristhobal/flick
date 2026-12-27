@@ -329,13 +329,13 @@
   50%       { box-shadow: 0 0 0 8px rgba(255,255,255,0); }
 }
 
-/* FlickTextLoader — per-letter breathing pulse */
+/* VicioTextLoader — per-letter breathing pulse */
 @keyframes letter-pulse {
   0%, 100% { opacity: 1; transform: translateY(0); }
   50%      { opacity: 0.35; transform: translateY(-3px); }
 }
 
-/* FlickTextLoader — underline sweeps in from the left, out to the right */
+/* VicioTextLoader — underline sweeps in from the left, out to the right */
 @keyframes underline-sweep {
   0%   { transform: scaleX(0); transform-origin: 0% 50%; }
   48%  { transform: scaleX(1); transform-origin: 0% 50%; }
@@ -623,7 +623,7 @@
     animation: pulse-glow 2s var(--ease-standard) infinite;
   }
 
-  /* FlickTextLoader */
+  /* VicioTextLoader */
   .animate-letter-pulse {
     animation: letter-pulse 1.6s var(--ease-standard) infinite both;
   }
@@ -731,28 +731,28 @@
 /* ─── Custom floating scroll thumb (ScrollIndicator) ─────────
    Kept for reference; no longer needed as the primary scrollbar
    since we now show a thin native scrollbar. */
-.flick-scroll-thumb {
+.vicio-scroll-thumb {
   background-color: rgba(255, 255, 255, 0.25);
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
 }
-.flick-scroll-thumb:hover {
+.vicio-scroll-thumb:hover {
   background-color: rgba(255, 255, 255, 0.4);
 }
-.flick-scroll-thumb.is-active {
+.vicio-scroll-thumb.is-active {
   background-color: rgba(255, 255, 255, 0.45);
 }
-.light .flick-scroll-thumb {
+.light .vicio-scroll-thumb {
   background-color: rgba(0, 0, 0, 0.2);
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.15);
 }
-.light .flick-scroll-thumb:hover {
+.light .vicio-scroll-thumb:hover {
   background-color: rgba(0, 0, 0, 0.35);
 }
-.light .flick-scroll-thumb.is-active {
+.light .vicio-scroll-thumb.is-active {
   background-color: rgba(0, 0, 0, 0.45);
 }
 
-/* ===== Android TV (Flick TV app, html[data-tv], see src/lib/tv.ts) =====
+/* ===== Android TV (VICIO TV app, html[data-tv], see src/lib/tv.ts) =====
    The page is laid out 1280 CSS px wide (desktop layout at 1.5x on a 1080p
    TV) with MyOS's type scale and edge margins. Focus looks like the MyOS launcher: a white 3px ring 3px out, and
    artwork cards lift towards the viewer (scale + deep shadow) on a soft
@@ -933,18 +933,18 @@ html[data-tv] .overflow-x-auto {
    the page, so nothing may paint behind the player: the page and the player's
    ancestors lose their backgrounds, and the title backdrop stops where the player
    ends. In the player's own fullscreen everything else steps aside (menus stay). */
-html.flick-native-video,
-html.flick-native-video body {
+html.vicio-native-video,
+html.vicio-native-video body {
   background: transparent !important;
 }
-html.flick-native-video :has([data-native-video]) {
+html.vicio-native-video :has([data-native-video]) {
   background-color: transparent !important;
   background-image: none !important;
 }
 /* The stand-in <video> has no source of its own: Android's WebView would draw its
    default poster (a big grey play button) over the real picture. It keeps its box
    (the native surface and the subtitles follow it), just not its paint. */
-html.flick-native-video [data-native-video] {
+html.vicio-native-video [data-native-video] {
   opacity: 0;
 }
 /* Native playback: the picture is the Android surface under the see-through
@@ -952,14 +952,14 @@ html.flick-native-video [data-native-video] {
    (backdrop-filter) has nothing behind it to blur and looks the same without it.
    It still cost the box's GPU a full blur pass of each of those areas on every
    frame — the controls' fades and the sidebar's slide crawled. */
-html.flick-native-video [data-player-root] * {
+html.vicio-native-video [data-player-root] * {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }
-html.flick-native-video [data-player-backdrop] {
+html.vicio-native-video [data-player-backdrop] {
   clip-path: inset(clamp(220px, 56.25vw, 80svh) 0 0 0);
 }
-html.flick-native-video :has([data-pseudo-fullscreen]) > :not(:has([data-pseudo-fullscreen])):not([data-pseudo-fullscreen]):not([data-radix-popper-content-wrapper]):not([data-sonner-toaster]) {
+html.vicio-native-video :has([data-pseudo-fullscreen]) > :not(:has([data-pseudo-fullscreen])):not([data-pseudo-fullscreen]):not([data-radix-popper-content-wrapper]):not([data-sonner-toaster]) {
   visibility: hidden !important;
 }
 /* Text under ~20px at 1080p is unreadable from the sofa. */

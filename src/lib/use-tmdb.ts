@@ -44,7 +44,7 @@ type CachedCatalog = Pick<TMDbState, "hero" | "categories" | "allMovies" | "movi
 }
 
 function catalogCacheKey(lang: Lang): string {
-  return `flick:tmdb-catalog:v4:${lang}`
+  return `vicio:tmdb-catalog:v4:${lang}`
 }
 
 function readCatalogCache(lang: Lang): CachedCatalog | null {

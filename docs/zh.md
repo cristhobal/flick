@@ -88,8 +88,8 @@ Astro 负责静态构建，React 负责导航、筛选、详情页面与播放�
 ## 安装
 
 ```bash
-git clone https://github.com/cristhobal/flick.git
-cd flick
+git clone https://github.com/cristhobal/vicio.git
+cd vicio
 pnpm install
 copy .env.example .env
 pnpm dev

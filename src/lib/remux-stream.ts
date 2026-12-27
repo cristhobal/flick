@@ -118,12 +118,12 @@ function mimeFromInit(init: Uint8Array): string {
   return `video/mp4; codecs="${codecs.join(",")}"`
 }
 
-// `localStorage["flick:debug-remux"] = "1"` traces the stream lifecycle in the console.
+// `localStorage["vicio:debug-remux"] = "1"` traces the stream lifecycle in the console.
 const DEBUG =
   typeof window !== "undefined" &&
   (() => {
     try {
-      return window.localStorage.getItem("flick:debug-remux") === "1"
+      return window.localStorage.getItem("vicio:debug-remux") === "1"
     } catch {
       return false
     }

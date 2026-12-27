@@ -89,8 +89,8 @@ The application is statically built with Astro while React handles navigation, f
 ## Installation
 
 ```bash
-git clone https://github.com/cristhobal/flick.git
-cd flick
+git clone https://github.com/cristhobal/vicio.git
+cd vicio
 pnpm install
 ```
 
@@ -189,11 +189,11 @@ A Blu-ray folder (`Movie (2016)/BDMV/STREAM/*.m2ts`) is listed as one title usin
 
 Text (SRT/VTT), ASS/SSA (rendered with libass) and Blu-ray **PGS** bitmap subtitles are supported. PGS is extracted once in the background at low priority and served progressively, so the first minutes are available almost immediately; it is cached in `.media-cache/`.
 
-The audio track and subtitle you pick are remembered **per file** (and per show for episodes) in `.flick-data/media-prefs.json`, with `localStorage` as a fallback. Tracks are matched by language, title, codec and position, so files without language tags (common in Blu-ray rips) are remembered too.
+The audio track and subtitle you pick are remembered **per file** (and per show for episodes) in `.vicio-data/media-prefs.json`, with `localStorage` as a fallback. Tracks are matched by language, title, codec and position, so files without language tags (common in Blu-ray rips) are remembered too.
 
 > `scripts/local-media-server.mjs` is loaded once at startup and is **not** hot-reloaded. After pulling changes to it, restart `pnpm dev`.
 
-Debugging: `localStorage["flick:debug-remux"] = "1"` traces the remux stream lifecycle; `localStorage["flick:debug-sync"] = "1"` logs the audio/video drift of the native two-element player.
+Debugging: `localStorage["vicio:debug-remux"] = "1"` traces the remux stream lifecycle; `localStorage["vicio:debug-sync"] = "1"` logs the audio/video drift of the native two-element player.
 
 Only titles that actually exist in the folder are shown — the catalog is not pre-generated, so there's nothing to keep in sync. Local playback endpoints are dev/preview middleware and require access to the host machine; they are not available from a standard static Vercel deployment, and none of this code is included in the production bundle.
 
@@ -232,7 +232,7 @@ The address is kept in that browser only; it isn't part of the website or this r
 
 ## Deployment
 
-1. Import `https://github.com/cristhobal/flick` into Vercel.
+1. Import `https://github.com/cristhobal/vicio` into Vercel.
 2. Keep the detected framework as Astro.
 3. Set `PUBLIC_DATA_SOURCE=tmdb`.
 4. Deploy using the existing `vercel.json` configuration.

@@ -1,4 +1,4 @@
-package dev.flick.mobile
+package dev.vicio.mobile
 
 import android.content.ComponentName
 import android.content.Context

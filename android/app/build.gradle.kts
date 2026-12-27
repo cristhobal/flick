@@ -3,11 +3,11 @@ plugins {
 }
 
 android {
-    namespace = "dev.flick.tv"
+    namespace = "dev.vicio.tv"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "dev.flick.tv"
+        applicationId = "dev.vicio.tv"
         minSdk = 26
         targetSdk = 36
         versionCode = 1

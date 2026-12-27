@@ -87,8 +87,8 @@ Astro स्थिर एप्लिकेशन बनाता है और 
 ## इंस्टॉलेशन
 
 ```bash
-git clone https://github.com/cristhobal/flick.git
-cd flick
+git clone https://github.com/cristhobal/vicio.git
+cd vicio
 pnpm install
 copy .env.example .env
 pnpm dev

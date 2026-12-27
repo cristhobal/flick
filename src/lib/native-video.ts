@@ -1,4 +1,4 @@
-// Native playback in the Flick TV app (android/, NativePlayer.kt).
+// Native playback in the VICIO TV app (android/, NativePlayer.kt).
 //
 // On a TV box, the WebView's <video> is the weak link: it can't decode the AC-3 /
 // E-AC-3 / DTS / TrueHD audio most of the library carries, so the web player had to
@@ -118,12 +118,12 @@ type NativeEvent =
 declare global {
   interface Window {
     /** Called by the app with the native player's events. */
-    __flickNative?: (event: NativeEvent) => void
+    __vicioNative?: (event: NativeEvent) => void
   }
 }
 
 function host(): NativeHost | null {
-  const candidate = (window as unknown as { FlickTV?: NativeHost }).FlickTV
+  const candidate = (window as unknown as { VicioTV?: NativeHost }).VicioTV
   return candidate?.nativeLoad ? candidate : null
 }
 
@@ -132,7 +132,7 @@ let capsCache: DeviceCaps | null | undefined
 /**
  * The box's decoders, or null when there is no native player: not the TV app, an
  * app without it, the bundled (TMDB) UI, or switched off with localStorage
- * `flick:native-player` = "0" (to compare against the web player).
+ * `vicio:native-player` = "0" (to compare against the web player).
  */
 export function nativeCaps(): DeviceCaps | null {
   if (capsCache !== undefined) return capsCache
@@ -140,7 +140,7 @@ export function nativeCaps(): DeviceCaps | null {
   try {
     const bridge = host()
     if (!isTV() || !bridge?.nativeCapabilities || bridge.source?.() !== "pc") return capsCache
-    if (window.localStorage.getItem("flick:native-player") === "0") return capsCache
+    if (window.localStorage.getItem("vicio:native-player") === "0") return capsCache
     capsCache = JSON.parse(bridge.nativeCapabilities()) as DeviceCaps
   } catch {
     capsCache = null
@@ -251,7 +251,7 @@ export interface NativeVideo {
   detach(): void
 }
 
-const HTML_CLASS = "flick-native-video"
+const HTML_CLASS = "vicio-native-video"
 
 /** Makes `video` a stand-in for the native player until detach(). */
 export function attachNativeVideo(video: HTMLVideoElement): NativeVideo | null {
@@ -487,7 +487,7 @@ export function attachNativeVideo(video: HTMLVideoElement): NativeVideo | null {
     }
   }
 
-  window.__flickNative = (event: NativeEvent) => {
+  window.__vicioNative = (event: NativeEvent) => {
     if (detached) return
     if (event.type === "state") onState(event)
     else if (event.type === "metrics") lastMetrics = event
@@ -514,7 +514,7 @@ export function attachNativeVideo(video: HTMLVideoElement): NativeVideo | null {
   window.addEventListener("scroll", scheduleRect, true)
   window.addEventListener("resize", scheduleRect)
 
-  // The page goes see-through over the video (global.css, html.flick-native-video).
+  // The page goes see-through over the video (global.css, html.vicio-native-video).
   video.setAttribute("data-native-video", "")
   document.documentElement.classList.add(HTML_CLASS)
 
@@ -559,7 +559,7 @@ export function attachNativeVideo(video: HTMLVideoElement): NativeVideo | null {
       if (detached) return
       detached = true
       bridge.nativeStop?.()
-      if (window.__flickNative) delete window.__flickNative
+      if (window.__vicioNative) delete window.__vicioNative
       resizeObserver.disconnect()
       window.removeEventListener("scroll", scheduleRect, true)
       window.removeEventListener("resize", scheduleRect)

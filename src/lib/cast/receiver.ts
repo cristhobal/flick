@@ -1,6 +1,6 @@
 // VICIO Cast on the TV: the receiving end (see protocol.ts).
 //
-// Runs only in the Flick TV app on the local library (the page comes from the
+// Runs only in the VICIO TV app on the local library (the page comes from the
 // PC, which hosts the hub). It keeps one WebSocket to the hub, shows the pairing
 // code a phone asks for, and hands sessions to the player that is on screen
 // (useCastReceiver, mounted by LocalVideoPlayer): a `prepare` opens the title's
@@ -61,7 +61,7 @@ class CastReceiver {
 
   begin() {
     if (this.started || typeof window === "undefined") return
-    if (!isTV() || !/^https?:$/.test(location.protocol) || window.FlickTV?.source?.() !== "pc") return
+    if (!isTV() || !/^https?:$/.test(location.protocol) || window.VicioTV?.source?.() !== "pc") return
     this.started = true
     this.connect()
   }
@@ -86,7 +86,7 @@ class CastReceiver {
     this.ws = ws
     ws.onopen = () => {
       this.retry = 0
-      const name = window.FlickTV?.deviceName?.() || "TV"
+      const name = window.VicioTV?.deviceName?.() || "TV"
       this.send({
         type: "hello",
         role: "tv",

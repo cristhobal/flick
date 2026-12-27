@@ -18,7 +18,7 @@ import {
   isPlayableMovie,
 } from "@/lib/data"
 
-const PREVIEW_OPEN_EVENT = "flick:movie-preview-open"
+const PREVIEW_OPEN_EVENT = "vicio:movie-preview-open"
 
 interface EpisodeCardProps {
   episode: Movie

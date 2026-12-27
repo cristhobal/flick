@@ -59,8 +59,8 @@ export default function TvSearch({ query, onQueryChange, results, isLoading, onC
       event.preventDefault()
       onClose()
     }
-    window.addEventListener("flick:tv-back", onBack)
-    return () => window.removeEventListener("flick:tv-back", onBack)
+    window.addEventListener("vicio:tv-back", onBack)
+    return () => window.removeEventListener("vicio:tv-back", onBack)
   }, [onClose])
 
   const type = (text: string) => onQueryChange(queryRef.current + text)

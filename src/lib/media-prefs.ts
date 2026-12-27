@@ -22,7 +22,7 @@
 // untagged" as "subtitles off". Now a track is remembered by everything that
 // identifies it (language, title, codec, position) and matched from the strongest
 // signal down, and "off" is its own explicit value.
-const STORAGE_KEY = "flick-media-prefs"
+const STORAGE_KEY = "vicio-media-prefs"
 const API_PATH = "/api/local-prefs"
 const PREFS_VERSION = 2
 

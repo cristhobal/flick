@@ -15,7 +15,7 @@
 //   busy) and updates as it changes.
 // - Pairing: a phone that wants a TV asks for a code, the TV shows it on screen,
 //   the person types it on the phone. Only then is a token issued (kept here as a
-//   hash, in .flick-data/cast-pairs.json). Every session needs that token.
+//   hash, in .vicio-data/cast-pairs.json). Every session needs that token.
 // - Sessions: phone ↔ TV, with an id; messages are relayed between the two and
 //   tagged with the session, so stale ones (an old session, a reconnect) are
 //   dropped. Command ordering (seq) is checked by the receiving player.
@@ -27,7 +27,7 @@ import { mkdirSync, readFileSync, writeFileSync, renameSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 
 export const CAST_PATH = "/api/cast"
-const PAIRS_FILE = resolve(process.cwd(), ".flick-data", "cast-pairs.json")
+const PAIRS_FILE = resolve(process.cwd(), ".vicio-data", "cast-pairs.json")
 const PAIR_CODE_TTL_MS = 120_000
 const MAX_MESSAGE_BYTES = 64 * 1024
 // Kept after a device drops, so a Wi-Fi blip resumes the same session.

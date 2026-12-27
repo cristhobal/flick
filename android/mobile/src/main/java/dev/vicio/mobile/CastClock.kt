@@ -1,4 +1,4 @@
-package dev.flick.mobile
+package dev.vicio.mobile
 
 import android.os.SystemClock
 import org.json.JSONObject

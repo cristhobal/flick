@@ -73,14 +73,14 @@ const FONT_CACHE_DIR = resolve(process.cwd(), ".media-cache", "fonts")
 const THUMB_CACHE_DIR = resolve(process.cwd(), ".media-cache", "thumbs")
 // Viewer choices (audio/subtitle per title) live outside .media-cache on purpose:
 // that folder is disposable cache, this is user data that must survive clearing it.
-const PREFS_FILE = resolve(process.cwd(), ".flick-data", "media-prefs.json")
+const PREFS_FILE = resolve(process.cwd(), ".vicio-data", "media-prefs.json")
 // One JSON line per playback session (start time, stalls, dropped frames, seeks…),
 // sent by the player when a session ends — the numbers behind any tuning.
-const METRICS_FILE = resolve(process.cwd(), ".flick-data", "playback-metrics.jsonl")
-// The titles the Flick UI features, already matched to TMDB (ids, artwork, synopsis):
-// the TV launcher (MyOS) shows them in its hero and opens them in Flick.
-const PROGRESS_FILE = resolve(process.cwd(), ".flick-data", "watch-history.json")
-const FEATURED_FILE = resolve(process.cwd(), ".flick-data", "featured.json")
+const METRICS_FILE = resolve(process.cwd(), ".vicio-data", "playback-metrics.jsonl")
+// The titles the VICIO UI features, already matched to TMDB (ids, artwork, synopsis):
+// the TV launcher (MyOS) shows them in its hero and opens them in VICIO.
+const PROGRESS_FILE = resolve(process.cwd(), ".vicio-data", "watch-history.json")
+const FEATURED_FILE = resolve(process.cwd(), ".vicio-data", "featured.json")
 
 function thumbnailInterval(duration) {
   if (!duration || duration <= 0) return THUMBNAIL_MIN_INTERVAL_S
@@ -609,9 +609,9 @@ async function markUnlabeledForced(filePath, streams, subtitleTracks) {
 // ---- subtitle language read from the text itself ----
 // Tags lie or are missing (no language, the wrong one, a site name as the title), so
 // each text subtitle track's language is detected from a sample of its lines and kept
-// in .flick-data (user data: it costs a read of the file to get). Keyed by file + size
+// in .vicio-data (user data: it costs a read of the file to get). Keyed by file + size
 // + mtime + stream, so a replaced file is read again.
-const SUBTITLE_LANG_FILE = resolve(process.cwd(), ".flick-data", "subtitle-languages.json")
+const SUBTITLE_LANG_FILE = resolve(process.cwd(), ".vicio-data", "subtitle-languages.json")
 // Languages so close the detector can't be trusted to tell them apart: a tag naming
 // one of the group is kept even if the text read as another.
 const LANGUAGE_FAMILIES = [["ind", "may", "msa"], ["dan", "nob", "nor", "nno", "swe"], ["hrv", "srp", "bos", "scr", "scc"], ["cze", "ces", "slo", "slk"], ["glg", "por"]]
@@ -756,9 +756,9 @@ function detectSubtitleLanguages(filePath, subtitleTracks, duration) {
 // ---- audio language heard, not read from tags ----
 // scripts/detect-audio-language.py listens to a few clips of each audio track with
 // Whisper (faster-whisper, CPU, low priority). It runs on the Python that has it —
-// Hermes's — unless FLICK_WHISPER_PYTHON says otherwise. Results share the store above
+// Hermes's — unless VICIO_WHISPER_PYTHON says otherwise. Results share the store above
 // under "|a<stream>" keys.
-const WHISPER_PYTHON = process.env.FLICK_WHISPER_PYTHON ||
+const WHISPER_PYTHON = process.env.VICIO_WHISPER_PYTHON ||
   "D:\\Dev\\Tools\\Hermes\\installs\\d0180197412a61b3\\environments\\4960a1a1c9ee4fe29b096366c91eaa5b\\venv\\Scripts\\python.exe"
 const AUDIO_DETECT_SCRIPT = resolve(process.cwd(), "scripts", "detect-audio-language.py")
 // Whisper's ISO 639-1 codes → the ISO 639-2 codes files are tagged with.
@@ -966,7 +966,7 @@ async function probeTracks(filePath) {
     remux: needsRemux(filePath),
     thumbnailInterval: thumbnailInterval(plan.duration),
     // What a player needs to decide whether it can play the file as it is (the
-    // Flick TV app checks it against the box's decoders).
+    // VICIO TV app checks it against the box's decoders).
     video: plan.video,
     bitRate: plan.bitRate,
   }
@@ -1369,7 +1369,7 @@ async function servePgs(res, filePath, subtitleIndex, offset) {
   res.statusCode = 200
   res.setHeader("Content-Type", "application/octet-stream")
   res.setHeader("Cache-Control", "no-store")
-  res.setHeader("X-Flick-Complete", complete ? "1" : "0")
+  res.setHeader("X-Vicio-Complete", complete ? "1" : "0")
   res.end(offset > 0 ? data.subarray(Math.min(offset, data.length)) : data)
 }
 
@@ -2187,7 +2187,7 @@ export function localMediaDevPlugin() {
     (platformVar ? ` (or ${platformVar} for a path that only applies on this OS).` : ".")
 
   return {
-    name: "flick-local-media-dev",
+    name: "vicio-local-media-dev",
     apply: /** @type {"serve"} */ ("serve"), // dev server only — never included in `astro build`
     configureServer(server) {
       // VICIO Cast (phone ↔ TV sessions) on the dev server too; tv-server.mjs hooks it itself.

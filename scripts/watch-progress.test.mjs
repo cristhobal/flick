@@ -67,7 +67,7 @@ test("completion persists independently of resume progress and other episodes", 
   assert.equal(getWatchState("show-s1e2").watched, false)
   assert.equal(getWatchState("show").watched, false)
   // A fresh storage read, as after reopening the app, retains completion.
-  assert.equal(JSON.parse(storage.get("flick-watched-episodes"))["show-s1e1"].id, "show-s1e1")
+  assert.equal(JSON.parse(storage.get("vicio-watched-episodes"))["show-s1e1"].id, "show-s1e1")
 })
 
 test("replaying and restarting do not erase an already watched episode", () => {
@@ -83,7 +83,7 @@ test("replaying and restarting do not erase an already watched episode", () => {
 })
 
 test("malformed history and unavailable storage do not break playback", () => {
-  storage.set("flick-watched-episodes", "not json")
+  storage.set("vicio-watched-episodes", "not json")
   assert.equal(getWatchState("show-s1e1").watched, false)
   markWatched("show-s1e1", 1200)
   assert.equal(getWatchState("show-s1e1").watched, true)
@@ -120,8 +120,8 @@ test("reported bug: E1 finished, E2 left at minute 15 -> Continue watching resum
 
 test("old data with a stale resume point on a finished episode never wins", () => {
   saveWatchProgress(EPISODES[0].id, 1300, DURATION, SHOW, ref(EPISODES[0]))
-  const progress = JSON.parse(storage.get("flick-watch-progress"))
-  storage.set("flick-watched-episodes", JSON.stringify({
+  const progress = JSON.parse(storage.get("vicio-watch-progress"))
+  storage.set("vicio-watched-episodes", JSON.stringify({
     [EPISODES[0].id]: { id: EPISODES[0].id, seriesId: SHOW, duration: DURATION, completedAt: progress[EPISODES[0].id].updatedAt + 1 },
   }))
   assert.equal(getWatchProgress(EPISODES[0].id), null)

@@ -1,2 +1,2 @@
 /** True only in the Android TV build of the local library (see astro.config.mjs). */
-declare const __FLICK_LOCAL__: boolean
+declare const __VICIO_LOCAL__: boolean

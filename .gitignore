@@ -5,6 +5,7 @@ dist/
 .astro/
 .media-cache/
 # viewer's per-title audio/subtitle choices (local dev)
+.vicio-data/
 .flick-data/
 
 # dependencies

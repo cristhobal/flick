@@ -323,7 +323,7 @@ function pickHero(movies: Movie[]): Movie | null {
 // The built catalog (library + its TMDB matches, ~80 TMDB requests) is kept, so
 // the next start shows it at once instead of matching everything again. It's
 // rebuilt in the background when the library changes or the copy is a day old.
-const CATALOG_CACHE_KEY = "flick-local-catalog-v1"
+const CATALOG_CACHE_KEY = "vicio-local-catalog-v1"
 const CATALOG_CACHE_MAX_AGE = 24 * 60 * 60 * 1000
 
 interface BuiltCatalog {

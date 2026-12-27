@@ -28,7 +28,7 @@ let lastId = 0
  */
 export function loadArtwork(urls: string[], onSettled?: (count: number) => void, keep = true): Promise<boolean> {
   return new Promise((resolve) => {
-    if (!window.FlickTV?.loadArtwork) return resolve(false)
+    if (!window.VicioTV?.loadArtwork) return resolve(false)
     window.__vicioArtwork ??= (id, count, ended) => {
       const load = waiting.get(id)
       load?.settled(count)
@@ -43,7 +43,7 @@ export function loadArtwork(urls: string[], onSettled?: (count: number) => void,
       },
     })
     const paths = urls.filter((url) => url.startsWith(IMG_URL)).map((url) => url.slice(IMG_URL.length))
-    if (window.FlickTV.loadArtwork(id, JSON.stringify(paths), keep)) return
+    if (window.VicioTV.loadArtwork(id, JSON.stringify(paths), keep)) return
     waiting.delete(id)
     resolve(false)
   })

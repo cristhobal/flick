@@ -12,7 +12,7 @@ export default function ThemeToggle() {
   const toggle = () => {
     const apply = () => {
       const next = document.documentElement.classList.toggle("light")
-      localStorage.setItem("flick-theme", next ? "light" : "dark")
+      localStorage.setItem("vicio-theme", next ? "light" : "dark")
       setIsLight(next)
     }
     if (document.startViewTransition) {

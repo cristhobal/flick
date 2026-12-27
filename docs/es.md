@@ -87,8 +87,8 @@ Astro genera la aplicación estática y React controla la navegación, los filtr
 ## Instalación
 
 ```bash
-git clone https://github.com/cristhobal/flick.git
-cd flick
+git clone https://github.com/cristhobal/vicio.git
+cd vicio
 pnpm install
 copy .env.example .env
 pnpm dev
