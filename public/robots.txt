@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
-Sitemap: https://withflick.vercel.app/sitemap.xml
+Sitemap: https://playvicio.vercel.app/sitemap.xml
 

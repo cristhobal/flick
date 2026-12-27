@@ -18,7 +18,7 @@ Browse movies, series, and anime through an Astro + React experience inspired by
 [![Astro](https://img.shields.io/badge/Astro-6-080808?style=flat-square&logo=astro&logoColor=FAFAFA)](https://astro.build)
 [![React](https://img.shields.io/badge/React-19-080808?style=flat-square&logo=react&logoColor=FAFAFA)](https://react.dev)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D22.12-080808?style=flat-square&logo=node.js&logoColor=FAFAFA)](https://nodejs.org)
-[![Vercel](https://img.shields.io/badge/Vercel-live-080808?style=flat-square&logo=vercel&logoColor=FAFAFA)](https://withflick.vercel.app/)
+[![Vercel](https://img.shields.io/badge/Vercel-live-080808?style=flat-square&logo=vercel&logoColor=FAFAFA)](https://playvicio.vercel.app/)
 
 <br />
 
@@ -26,7 +26,7 @@ Browse movies, series, and anime through an Astro + React experience inspired by
 
 <br />
 
-**🌐 [Live deployment](https://withflick.vercel.app/) — TMDB catalog and responsive streaming UI**
+**🌐 [Live deployment](https://playvicio.vercel.app/) — TMDB catalog and responsive streaming UI**
 
 <br />
 
@@ -38,7 +38,7 @@ Browse movies, series, and anime through an Astro + React experience inspired by
 
 **VICIO WEB** provides two data modes from the same interface, selected automatically by environment — no manual toggling per deploy:
 
-- **TMDB mode** (production, `withflick.vercel.app`) for catalog discovery, search, metadata, cast information, artwork, and YouTube trailers. This is the only mode compiled into the production build.
+- **TMDB mode** (production, `playvicio.vercel.app`) for catalog discovery, search, metadata, cast information, artwork, and YouTube trailers. This is the only mode compiled into the production build.
 - **Local mode** (`pnpm dev` only) scans a real local media folder on disk and plays the actual video files — with real-time audio-track and subtitle switching — instead of trailers.
 
 The application is statically built with Astro while React handles navigation, filtering, detail views, previews, and playback state. The local-mode code path is dev-only middleware (a Vite plugin with `apply: "serve"`) and a build-time Rollup swap strips its heavier dependencies out of the production bundle entirely, so the TMDB production build is unaffected either way.
@@ -224,7 +224,7 @@ The website shows the TMDB catalog to everyone. In a browser linked to your PC i
    tailscale serve --bg 4321
    ```
 
-2. On each device, with Tailscale connected, open the website once with your PC's name: `https://withflick.vercel.app/#pc=<pc>.<tailnet>.ts.net`. The browser may ask for permission to reach your local network: allow it. `#pc=off` unlinks it.
+2. On each device, with Tailscale connected, open the website once with your PC's name: `https://playvicio.vercel.app/#pc=<pc>.<tailnet>.ts.net`. The browser may ask for permission to reach your local network: allow it. `#pc=off` unlinks it.
 
 The address is kept in that browser only; it isn't part of the website or this repository. With the website on another domain, set `PUBLIC_VICIO_WEB_URL` and `VICIO_WEB_ORIGINS` (see `.env.example`).
 

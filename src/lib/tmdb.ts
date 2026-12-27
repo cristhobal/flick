@@ -1,4 +1,5 @@
 import { TMDB_LOCALES, translateGenre, type Lang } from "@/i18n/translations"
+import { pickTrailer, videoLanguages as videoLanguagesOf, type TMDbVideo } from "@/lib/trailers"
 
 const ACCESS_TOKEN = import.meta.env.PUBLIC_TMDB_TOKEN as string | undefined
 
@@ -134,8 +135,7 @@ function remember<T>(key: string, ask: () => Promise<T>, good: (value: T) => boo
 
 function locale(lang: Lang) { return TMDB_LOCALES[lang] }
 function videoLanguages(lang: Lang) {
-  const primary = locale(lang).split("-")[0]
-  return encodeURIComponent([...new Set([primary, "en", "null"])].join(","))
+  return encodeURIComponent(videoLanguagesOf(locale(lang)))
 }
 function normalizeGenreName(name: string, lang: Lang) {
   return translateGenre(name, lang)
@@ -199,7 +199,6 @@ export async function fetchDetail(id: number, type: "movie" | "tv" = "movie", la
   return apiFetch<TMDbMovieDetail>(`/${type}/${id}?language=${locale(lang)}`)
 }
 
-export interface TMDbVideo { key: string; site: string; type: string; official: boolean }
 interface TMDbVideosResponse { results?: TMDbVideo[] }
 export async function fetchDetailWithVideos(id: number, type: "movie" | "tv" = "movie", lang: Lang = "en") {
   const known = recallCreativeCredits(id, type, lang)
@@ -208,13 +207,11 @@ export async function fetchDetailWithVideos(id: number, type: "movie" | "tv" = "
     fetchDetail(id, type, lang),
     apiFetch<TMDbVideosResponse>(`/${type}/${id}/videos?language=${locale(lang)}&include_video_language=${videoLanguages(lang)}`),
   ])
-  return { detail, trailerUrl: trailerOf(videos) }
+  return { detail, trailerUrl: trailerOf(videos, lang) }
 }
 
-function trailerOf(videos: TMDbVideosResponse | undefined): string | null {
-  const videoResults = Array.isArray(videos?.results) ? videos.results : []
-  const trailer = videoResults.find((v) => v.site === "YouTube" && v.type === "Trailer" && v.official)
-    || videoResults.find((v) => v.site === "YouTube" && v.type === "Trailer")
+function trailerOf(videos: TMDbVideosResponse | undefined, lang: Lang): string | null {
+  const trailer = pickTrailer(videos?.results, locale(lang))
   return trailer ? `https://www.youtube.com/embed/${trailer.key}?autoplay=1&mute=0&controls=1` : null
 }
 
@@ -251,12 +248,12 @@ const CREATIVE_JOBS = new Set([
 
 type TMDbTitle = TMDbMovieDetail & { credits?: TMDbCreditsResponse; videos?: TMDbVideosResponse }
 
-function creativeCreditsOf({ credits, videos, ...detail }: TMDbTitle): TMDbCreativeCredits {
+function creativeCreditsOf({ credits, videos, ...detail }: TMDbTitle, lang: Lang): TMDbCreativeCredits {
   return {
     cast: (credits?.cast || []).slice(0, 12),
     crew: (credits?.crew || []).filter((person) => CREATIVE_JOBS.has(person.job)),
     detail,
-    trailerUrl: trailerOf(videos),
+    trailerUrl: trailerOf(videos, lang),
   }
 }
 
@@ -266,7 +263,8 @@ async function askCreativeCredits(id: number, type: "movie" | "tv", lang: Lang):
     return creativeCreditsOf(
       await apiFetch<TMDbTitle>(
         `/${type}/${id}?language=${locale(lang)}&append_to_response=credits,videos&include_video_language=${videoLanguages(lang)}`
-      )
+      ),
+      lang
     )
   } catch {
     return { cast: [], crew: [], detail: null, trailerUrl: null }
@@ -293,7 +291,7 @@ export async function primeCreativeCredits(titles: { id: number; type: "movie" |
     const answers: (TMDbTitle | null)[] = await response.json()
     answers.forEach((title, index) => {
       if (!title) return
-      const value = creativeCreditsOf(title)
+      const value = creativeCreditsOf(title, lang)
       memory.set(creditsKey(titles[index].id, titles[index].type, lang), { answer: Promise.resolve(value), value })
     })
   } catch {

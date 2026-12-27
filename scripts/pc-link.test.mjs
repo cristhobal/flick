@@ -19,7 +19,7 @@ registerHooks({
 })
 
 const PC = "mi-pc.tail0000.ts.net"
-const WEB = "https://withflick.vercel.app"
+const WEB = "https://playvicio.vercel.app"
 const settle = () => new Promise((resolve) => setImmediate(() => setImmediate(resolve)))
 
 let page

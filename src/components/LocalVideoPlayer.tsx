@@ -110,6 +110,9 @@ const OFF_VALUE = "off"
 // available-height cap on the content). The list's cap comes in as
 // --track-list-max (see trackListStyle) and is applied to the ScrollArea viewport —
 // the Root has no height of its own to constrain.
+// The control bar's menus, of which only one is open at a time.
+type PlayerMenu = "episodes" | "audio" | "subtitles" | "speed"
+
 const TRACK_MENU_CLASS = "flex w-52 flex-col overflow-hidden border-neutral-800 bg-neutral-950 text-neutral-200"
 const TRACK_SCROLL_CLASS = "min-h-0"
 const TRACK_VIEWPORT_CLASS = "max-h-(--track-list-max) overscroll-contain"
@@ -537,7 +540,8 @@ export default function LocalVideoPlayer({
   // card over a file that is still loading, and the spinner shows meanwhile.
   const [started, setStarted] = useState(false)
   const pauseInfoTimerRef = useRef<number | null>(null)
-  const [episodesOpen, setEpisodesOpen] = useState(false)
+  const [openMenu, setOpenMenu] = useState<PlayerMenu | null>(null)
+  const episodesOpen = openMenu === "episodes"
   const [volume, setVolume] = useState(1)
   const [muted, setMuted] = useState(false)
   const [rate, setRate] = useState(1)
@@ -2248,10 +2252,16 @@ export default function LocalVideoPlayer({
     setShowControls(false)
   }, [])
 
+  // The bar's buttons keep working with a menu open (it isn't covered), so opening one
+  // has to close the other itself. A menu closing late never closes the one after it.
+  const changeMenu = useCallback((menu: PlayerMenu, open: boolean) => {
+    setOpenMenu((current) => (open ? menu : current === menu ? null : current))
+  }, [])
+
   const handleEpisodesOpenChange = useCallback((open: boolean) => {
-    setEpisodesOpen(open)
+    changeMenu("episodes", open)
     registerActivity()
-  }, [registerActivity])
+  }, [changeMenu, registerActivity])
 
   const restartPlayback = useCallback(() => {
     if (!videoRef.current) return
@@ -3341,7 +3351,7 @@ export default function LocalVideoPlayer({
               />
             )}
             {audioOptions.length > 1 && (
-              <DropdownMenu>
+              <DropdownMenu open={openMenu === "audio"} onOpenChange={(open) => changeMenu("audio", open)}>
                 <DropdownMenuTrigger asChild>
                   <Button variant="ghost" size="icon" aria-label={t("player.audio")} className="rounded-md text-white hover:bg-white/10 hover:text-white data-[state=open]:bg-white/10">
                     <Languages className="size-4" />
@@ -3364,7 +3374,7 @@ export default function LocalVideoPlayer({
             )}
 
             {subtitleOptions.length > 0 && (
-              <DropdownMenu>
+              <DropdownMenu open={openMenu === "subtitles"} onOpenChange={(open) => changeMenu("subtitles", open)}>
                 <DropdownMenuTrigger asChild>
                   <Button variant="ghost" size="icon" aria-label={t("player.subtitles")} className="rounded-md text-white hover:bg-white/10 hover:text-white data-[state=open]:bg-white/10">
                     <SubtitlesIcon className="size-4" />
@@ -3389,7 +3399,7 @@ export default function LocalVideoPlayer({
               </DropdownMenu>
             )}
 
-            <DropdownMenu>
+            <DropdownMenu open={openMenu === "speed"} onOpenChange={(open) => changeMenu("speed", open)}>
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" size="icon" aria-label={t("player.speed")} className="rounded-md text-white hover:bg-white/10 hover:text-white data-[state=open]:bg-white/10">
                   <Gauge className="size-4" />
@@ -3408,7 +3418,10 @@ export default function LocalVideoPlayer({
               </DropdownMenuContent>
             </DropdownMenu>
 
-            {castAvailable() && <CastButton active={Boolean(castSession)} onClick={() => setCastPickerOpen(true)} />}
+            {castAvailable() && <CastButton active={Boolean(castSession)} onClick={() => {
+              setOpenMenu(null)
+              setCastPickerOpen(true)
+            }} />}
 
             <Button variant="ghost" size="icon" data-tv-hide className="rounded-md text-white hover:bg-white/10 hover:text-white" onClick={toggleFullscreen}>
               {fullscreen ? <Minimize className="size-4" /> : <Maximize className="size-4" />}
