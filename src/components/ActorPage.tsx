@@ -1,10 +1,15 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useState, useSyncExternalStore } from "react"
 import { Button } from "@/components/ui/button"
 import { ChevronLeft, Calendar, MapPin, Star } from "lucide-react"
-import { fetchPersonDetails, fetchPersonCombinedCredits, IMG_URL, type TMDbPerson, type TMDbPersonCredit } from "@/lib/tmdb"
+import { fetchPersonDetails, fetchPersonCombinedCredits, recallPerson, IMG_URL, type TMDbPerson, type TMDbPersonCredit } from "@/lib/tmdb"
+import { isTV } from "@/lib/tv"
+import { useGrowing } from "@/lib/use-growing"
 import { useI18n } from "@/i18n/I18nProvider"
+
+const noSubscribe = () => () => {}
+const withPoster = (credits: TMDbPersonCredit[]) => credits.filter((credit) => credit.posterPath)
 
 interface ActorPageProps {
   actorId: number
@@ -14,11 +19,17 @@ interface ActorPageProps {
 
 export default function ActorPage({ actorId, onBack, onCreditClick }: ActorPageProps) {
   const { lang, t } = useI18n()
-  const [person, setPerson] = useState<TMDbPerson | null>(null)
-  const [credits, setCredits] = useState<TMDbPersonCredit[]>([])
-  const [loading, setLoading] = useState(true)
+  const tv = useSyncExternalStore(noSubscribe, isTV, () => false)
+  // TV: loaded already, from the title's page (preloadActors): it opens complete.
+  const [known] = useState(() => (isTV() ? recallPerson(actorId, lang) : null))
+  const [person, setPerson] = useState<TMDbPerson | null>(known?.person ?? null)
+  const [credits, setCredits] = useState<TMDbPersonCredit[]>(() => withPoster(known?.credits ?? []))
+  const [loading, setLoading] = useState(!known)
+  // TV: the titles in sight first, the others while the remote rests (rows of eight).
+  const [grown, reach] = useGrowing(tv ? credits.length : 0, { first: 16, step: 8, ahead: 24, limit: 48 })
 
   useEffect(() => {
+    if (known?.person.id === actorId) return
     let cancelled = false
     setLoading(true)
     setPerson(null)
@@ -29,13 +40,13 @@ export default function ActorPage({ actorId, onBack, onCreditClick }: ActorPageP
     ]).then(([personResult, creditsResult]) => {
       if (cancelled) return
       setPerson(personResult)
-      setCredits(creditsResult.filter((credit) => credit.posterPath))
+      setCredits(withPoster(creditsResult))
       setLoading(false)
     })
     return () => {
       cancelled = true
     }
-  }, [actorId, lang])
+  }, [actorId, lang, known])
 
   const profileSrc = person?.profile_path ? `${IMG_URL}/w342${person.profile_path}` : null
   const genderLabel = person?.gender === 2 ? t("common.male") : person?.gender === 1 ? t("common.female") : ""
@@ -109,10 +120,11 @@ export default function ActorPage({ actorId, onBack, onCreditClick }: ActorPageP
               <section className="mt-10">
                 <h2 className="mb-4 text-lg font-semibold text-white">{t("details.filmography")}</h2>
                 <div className="grid grid-cols-3 items-start gap-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8">
-                  {credits.map((credit) => (
+                  {(tv ? credits.slice(0, grown) : credits).map((credit, index) => (
                     <button
                       key={`${credit.mediaType}-${credit.id}`}
                       onClick={() => onCreditClick(credit.mediaType, credit.id, credit.title)}
+                      onFocus={tv ? () => reach(index) : undefined}
                       className="group cursor-pointer text-left"
                     >
                       <div className="relative aspect-[2/3] w-full overflow-hidden rounded-md bg-neutral-900 shadow-md ring-1 ring-white/10">

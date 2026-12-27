@@ -3,8 +3,8 @@
 <br />
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://img.shields.io/badge/flick-Plataforma%20de%20Streaming%20Personal-FAFAFA?style=for-the-badge&logo=astro&logoColor=080808&labelColor=FAFAFA">
-  <img alt="flick" src="https://img.shields.io/badge/flick-Plataforma%20de%20Streaming%20Personal-080808?style=for-the-badge&logo=astro&logoColor=FAFAFA&labelColor=080808">
+  <source media="(prefers-color-scheme: dark)" srcset="https://img.shields.io/badge/VICIO%20WEB-Plataforma%20de%20Streaming%20Personal-FAFAFA?style=for-the-badge&logo=astro&logoColor=080808&labelColor=FAFAFA">
+  <img alt="VICIO WEB" src="https://img.shields.io/badge/VICIO%20WEB-Plataforma%20de%20Streaming%20Personal-080808?style=for-the-badge&logo=astro&logoColor=FAFAFA&labelColor=080808">
 </picture>
 
 <br />
@@ -36,7 +36,7 @@ Explora películas, series y anime mediante una experiencia construida con Astro
 
 ## Resumen
 
-**Flick** ofrece dos fuentes de datos desde una misma interfaz:
+**VICIO WEB** ofrece dos fuentes de datos desde una misma interfaz:
 
 - **Modo TMDB:** catálogo, búsqueda, metadatos, reparto, imágenes y tráilers disponibles en YouTube.
 - **Modo local:** escaneo y reproducción de contenido almacenado en `F:\Peliculas`, incluyendo películas, series, anime, pistas de audio y subtítulos.
@@ -108,7 +108,7 @@ DATA_SOURCE=tmdb
 
 ### TMDB
 
-Carga el catálogo directamente en el navegador. Flick solo muestra la acción **Reproducir** cuando TMDB entrega un tráiler real; si no existe, se presenta únicamente la información del título.
+Carga el catálogo directamente en el navegador. VICIO WEB solo muestra la acción **Reproducir** cuando TMDB entrega un tráiler real; si no existe, se presenta únicamente la información del título.
 
 En Vercel configura:
 
@@ -155,6 +155,23 @@ Los endpoints de reproducción local necesitan acceso a la máquina anfitriona y
 
 ---
 
+## Tu biblioteca desde donde sea (Tailscale)
+
+La web muestra el catálogo de TMDB a todo el mundo. En un navegador vinculado a tu PC abre tu propia biblioteca siempre que el PC esté encendido y con el disco de las películas conectado; si no, la web sigue funcionando igual.
+
+1. En el PC, compila y sirve la biblioteca, y publícala solo dentro de tu red de Tailscale (nunca en internet):
+
+   ```bash
+   node scripts/tv-server.mjs --build
+   tailscale serve --bg 4321
+   ```
+
+2. En cada dispositivo, con Tailscale conectado, abre una vez la web con el nombre de tu PC: `https://withflick.vercel.app/#pc=<pc>.<red>.ts.net`. El navegador puede pedir permiso para acceder a tu red local: acéptalo. `#pc=off` lo desvincula.
+
+La dirección se guarda solo en ese navegador; no forma parte de la web ni de este repositorio. Si la web está en otro dominio, define `PUBLIC_VICIO_WEB_URL` y `VICIO_WEB_ORIGINS` (ver `.env.example`).
+
+---
+
 ## Despliegue
 
 1. Importa el repositorio en Vercel.
@@ -191,4 +208,4 @@ pnpm build
 
 ## Aviso
 
-Flick es una interfaz de medios personal. Los metadatos e imágenes pertenecen a TMDB. Este proyecto no está respaldado ni certificado por TMDB. Cada usuario es responsable del contenido que aloja y reproduce localmente.
+VICIO WEB es una interfaz de medios personal. Los metadatos e imágenes pertenecen a TMDB. Este proyecto no está respaldado ni certificado por TMDB. Cada usuario es responsable del contenido que aloja y reproduce localmente.

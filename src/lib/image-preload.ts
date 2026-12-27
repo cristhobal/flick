@@ -1,7 +1,7 @@
 // Warm up the images the home page shows on first paint (production only, see
 // HomePage): the hero backdrops and the card posters of every home row, at the
 // sizes those components request, so the page appears with its artwork in place.
-import { backdropUrl, posterUrl, type Category, type Movie } from "@/lib/data"
+import { backdropUrl, posterUrl, TV_BACKDROP, type Category, type Movie } from "@/lib/data"
 
 const CONCURRENCY = 8
 
@@ -19,26 +19,18 @@ export function collectHomeImageUrls(heroes: (Movie | null | undefined)[], rows:
   return [...urls]
 }
 
-// The TV home: the hero at the size TvHome shows it (the full backdrop) and every
-// poster of every row, so nothing is left to load when scrolling.
+// What the TV's home opens on: the hero, at the size TvHome shows it, and the posters in
+// sight of its first two rows. The rest of the library loads apart (tv-preload.ts).
+const TV_ROW_IN_SIGHT = 7
+
 export function collectTvHomeImageUrls(hero: Movie | null | undefined, rows: Category[]): string[] {
   const urls = new Set<string>()
   const add = (url: string | null) => {
     if (url) urls.add(url)
   }
-  if (hero) add(backdropUrl(hero.backdropPath, "original")) // TvHome Hero
-  for (const row of rows) {
-    for (const movie of row.items) add(posterUrl(movie.posterPath, "w342")) // MovieCard
-  }
-  return [...urls]
-}
-
-// The other titles the TV hero rotates through, at its size.
-export function collectTvHeroImageUrls(heroes: (Movie | null | undefined)[]): string[] {
-  const urls = new Set<string>()
-  for (const hero of heroes) {
-    const url = hero ? backdropUrl(hero.backdropPath, "original") : null
-    if (url) urls.add(url)
+  if (hero) add(backdropUrl(hero.backdropPath, TV_BACKDROP)) // TvHome Hero
+  for (const row of rows.filter((row) => row.items.length > 0).slice(0, 2)) {
+    for (const movie of row.items.slice(0, TV_ROW_IN_SIGHT)) add(posterUrl(movie.posterPath, "w342")) // TvPoster
   }
   return [...urls]
 }

@@ -20,6 +20,7 @@ import { castReceiver, type CastStart } from "@/lib/cast/receiver"
 import { castSessionActive } from "@/lib/cast/sender"
 import type { CastCommand, CastMedia, CastState } from "@/lib/cast/protocol"
 import { playerLog } from "@/lib/player-log"
+import { tvRemote } from "@/lib/remote/tv-remote"
 
 const STATE_INTERVAL_MS = 1000
 const END_GRACE_S = 3
@@ -48,6 +49,10 @@ export interface CastPlayerControls {
  * where the phone was and waits for the session's start.
  */
 export function castOpening(contentId: string | undefined, saved: number): { position: number; autoplay: boolean } {
+  // Opened by a hand-off (TV ↔ phone): straight at the other device's second, instead
+  // of this device's own saved point followed by a seek (each one a reload).
+  const handedOver = tvRemote.startFor()
+  if (handedOver) return handedOver
   const start = castReceiver.startFor(contentId)
   if (start) return { position: start.position ?? saved, autoplay: false }
   if (castReceiver.session) return { position: saved, autoplay: false }
@@ -323,9 +328,24 @@ export function useCastReceiver(controlsRef: React.RefObject<CastPlayerControls>
 
     if (session()) beginStart()
 
+    // The same controls answer remote commands from the PC (lib/remote/tv-remote.ts).
+    const detachRemote = tvRemote.attachPlayer({
+      media: () => controls()?.media() ?? null,
+      video: () => controls()?.video() ?? null,
+      play: () => controls()?.play(),
+      pause: () => controls()?.pause(),
+      seek: (seconds) => controls()?.seek(seconds),
+      duration: () => controls()?.duration() ?? 0,
+      setAudio: (index) => controls()?.setAudio(index),
+      setSubtitle: (index) => controls()?.setSubtitle(index),
+      audioIndex: () => controls()?.audioIndex() ?? 0,
+      subtitle: () => controls()?.subtitle() ?? null,
+    })
+
     return () => {
       disposed = true
       detach()
+      detachRemote()
       cancelScheduled()
       window.clearInterval(readyTimer)
       window.clearInterval(stateTimer)

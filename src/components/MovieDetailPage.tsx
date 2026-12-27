@@ -23,8 +23,9 @@ import {
   tmdbMediaType,
 } from "@/lib/data"
 import type { Movie } from "@/lib/data"
-import { fetchCreativeCredits, fetchTvEpisodeGroupSeasons, fetchTvSeasonEpisodes, fetchImages, IMG_URL } from "@/lib/tmdb"
+import { fetchCreativeCredits, recallCreativeCredits, fetchTvEpisodeGroupSeasons, fetchTvSeasonEpisodes, fetchImages, IMG_URL } from "@/lib/tmdb"
 import type { TMDbCast, TMDbCreativeCredits, TMDbEpisodeGroupSeason } from "@/lib/tmdb"
+import { preloadActors } from "@/lib/tv-preload"
 import { useI18n } from "@/i18n/I18nProvider"
 import { displayLanguage, translateGenre } from "@/i18n/translations"
 import { useScrollState } from "@/hooks/useScrollState"
@@ -105,6 +106,21 @@ interface MovieDetailPageProps {
   onActorClick?: (id: number, name: string) => void
 }
 
+// The cast shown: whoever has a photo. The same list for the same credits.
+const castShown = new WeakMap<TMDbCreativeCredits, TMDbCast[]>()
+const NO_CAST: TMDbCast[] = []
+function castOf(credits: TMDbCreativeCredits | null): TMDbCast[] {
+  if (!credits) return NO_CAST
+  let cast = castShown.get(credits)
+  if (!cast) castShown.set(credits, (cast = credits.cast.filter((actor) => Boolean(actor.profile_path))))
+  return cast
+}
+
+/** TV: what the opening already loaded (tv-preload.ts), so the page opens complete. */
+function preloadedCredits(movie: Movie, lang: Parameters<typeof recallCreativeCredits>[2]) {
+  return isTV() && movie.tmdbId ? recallCreativeCredits(movie.tmdbId, tmdbMediaType(movie), lang) : null
+}
+
 export default function MovieDetailPage({
   movie,
   related,
@@ -118,8 +134,8 @@ export default function MovieDetailPage({
   // Flick TV app: the same data, laid out for the TV (TvDetail).
   const tv = useSyncExternalStore(noSubscribe, isTV, () => false)
   const [selectedSeason, setSelectedSeason] = useState(1)
-  const [cast, setCast] = useState<TMDbCast[]>([])
-  const [creativeCredits, setCreativeCredits] = useState<TMDbCreativeCredits | null>(null)
+  const [creativeCredits, setCreativeCredits] = useState(() => preloadedCredits(movie, lang))
+  const [cast, setCast] = useState(() => castOf(creativeCredits))
   const [tmdbEpisodesBySeason, setTmdbEpisodesBySeason] = useState<Record<number, Movie[]>>({})
   const [tmdbEpisodeGroupSeasons, setTmdbEpisodeGroupSeasons] = useState<{ season: number; title: string; episodes: Movie[] }[]>([])
   const [tmdbEpisodesLoading, setTmdbEpisodesLoading] = useState(false)
@@ -140,17 +156,18 @@ export default function MovieDetailPage({
   }, [movie.id])
 
   useEffect(() => {
+    const known = preloadedCredits(movie, lang)
     setCastReady(false)
-    setCast([])
-    setCreativeCredits(null)
-    setTmdbEpisodesBySeason({})
-    setTmdbEpisodeGroupSeasons([])
-    if (!movie.tmdbId) return
+    setCast(castOf(known))
+    setCreativeCredits(known)
+    setTmdbEpisodesBySeason((seasons) => (Object.keys(seasons).length > 0 ? {} : seasons))
+    setTmdbEpisodeGroupSeasons((seasons) => (seasons.length > 0 ? [] : seasons))
+    if (!movie.tmdbId || known) return
     let cancelled = false
     const tmdbType = tmdbMediaType(movie)
     fetchCreativeCredits(movie.tmdbId, tmdbType, lang).then((data) => {
       if (cancelled) return
-      setCast(data.cast.filter((actor) => Boolean(actor.profile_path)))
+      setCast(castOf(data))
       setCreativeCredits(data)
       // One rAF so the DOM node exists before we trigger the CSS animation
       requestAnimationFrame(() => {
@@ -164,8 +181,14 @@ export default function MovieDetailPage({
     }
   }, [movie.tmdbId, movie.type, lang])
 
+  // TV: the pages of the actors shown here, ready before the remote gets to them.
   useEffect(() => {
-    if (!movie.tmdbId) return
+    if (tv && cast.length > 0) return preloadActors(cast, lang)
+  }, [tv, cast, lang])
+
+  useEffect(() => {
+    // The TV's page has no screenshots.
+    if (!movie.tmdbId || tv) return
     let cancelled = false
     const tmdbType = tmdbMediaType(movie)
     fetchImages(movie.tmdbId, tmdbType).then((paths) => {
@@ -173,7 +196,7 @@ export default function MovieDetailPage({
       setScreenshots(paths)
     })
     return () => { cancelled = true }
-  }, [movie.tmdbId, movie.type])
+  }, [movie.tmdbId, movie.type, tv])
 
   const tmdbSeasonList = useMemo(
     () => {

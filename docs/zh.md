@@ -3,8 +3,8 @@
 <br />
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://img.shields.io/badge/flick-Personal%20Streaming%20Platform-FAFAFA?style=for-the-badge&logo=astro&logoColor=080808&labelColor=FAFAFA">
-  <img alt="flick" src="https://img.shields.io/badge/flick-Personal%20Streaming%20Platform-080808?style=for-the-badge&logo=astro&logoColor=FAFAFA&labelColor=080808">
+  <source media="(prefers-color-scheme: dark)" srcset="https://img.shields.io/badge/VICIO%20WEB-Personal%20Streaming%20Platform-FAFAFA?style=for-the-badge&logo=astro&logoColor=080808&labelColor=FAFAFA">
+  <img alt="VICIO WEB" src="https://img.shields.io/badge/VICIO%20WEB-Personal%20Streaming%20Platform-080808?style=for-the-badge&logo=astro&logoColor=FAFAFA&labelColor=080808">
 </picture>
 
 <br />
@@ -36,7 +36,7 @@
 
 ## 概述
 
-**Flick** 在同一界面中提供两种数据来源：
+**VICIO WEB** 在同一界面中提供两种数据来源：
 
 - **TMDB 模式：**目录、搜索、元数据、演员、图片以及可用的 YouTube 预告片。
 - **本地模式：**扫描并播放 `F:\Peliculas` 中的电影、剧集、动画、音轨与字幕。
@@ -109,7 +109,7 @@ DATA_SOURCE=tmdb
 
 ### TMDB
 
-目录直接在浏览器中加载。只有存在真实预告片时才显示播放按钮；没有预告片时，Flick 仅展示标题信息，不打开空播放器。
+目录直接在浏览器中加载。只有存在真实预告片时才显示播放按钮；没有预告片时，VICIO WEB 仅展示标题信息，不打开空播放器。
 
 Vercel 环境变量：
 
@@ -172,4 +172,4 @@ pnpm build
 
 ## 声明
 
-Flick 是个人媒体界面。元数据和图片由 TMDB 提供。本项目未获得 TMDB 的认可或认证。用户应对其本地托管和播放的媒体负责。
+VICIO WEB 是个人媒体界面。元数据和图片由 TMDB 提供。本项目未获得 TMDB 的认可或认证。用户应对其本地托管和播放的媒体负责。

@@ -77,6 +77,10 @@ export function showKey(relPath: string): string {
 
 let memory: PrefsMap = {}
 let loadPromise: Promise<void> | null = null
+let loadedAt = 0
+// The TV and the phone share the server store: a choice made on one must reach the
+// other the next time it opens a title, so a copy older than this is read again.
+const RELOAD_AFTER_MS = 3000
 
 function readLocal(): PrefsMap {
   if (typeof window === "undefined") return {}
@@ -104,11 +108,16 @@ function newest(a: MediaTrackPrefs | undefined, b: MediaTrackPrefs | undefined):
   return (b.updatedAt || 0) > (a.updatedAt || 0) ? b : a
 }
 
-/** Loads the server store (once) and merges it with localStorage. Safe to call repeatedly. */
+/**
+ * Loads the server store and merges it with localStorage (newest choice per key
+ * wins, so nothing chosen here is lost). Safe to call repeatedly: a fresh copy is
+ * reused, an older one is read again — another device may have changed a choice.
+ */
 export function loadMediaPrefs(): Promise<void> {
-  if (loadPromise) return loadPromise
+  if (loadPromise && (loadedAt === 0 || Date.now() - loadedAt < RELOAD_AFTER_MS)) return loadPromise
+  loadedAt = 0
   loadPromise = (async () => {
-    const local = readLocal()
+    const local = { ...readLocal(), ...memory }
     let remote: PrefsMap = {}
     try {
       const res = await fetch(API_PATH)
@@ -124,7 +133,10 @@ export function loadMediaPrefs(): Promise<void> {
     for (const [key, value] of Object.entries(local)) {
       if (merged[key] === value && remote[key] !== value) backfill[key] = value
     }
+    // Choices saved here while this was loading are newer than what it read.
+    for (const [key, value] of Object.entries(memory)) merged[key] = newest(merged[key], value) as MediaTrackPrefs
     memory = merged
+    loadedAt = Date.now()
     if (Object.keys(backfill).length > 0) pushToServer(backfill)
   })()
   return loadPromise
@@ -182,8 +194,11 @@ function pickTrack(
   if (candidates.length === 0) return null
   const codecOk = (track: TrackLike) => !saved.codec || !track.codec || track.codec === saved.codec
 
+  // Full subtitles before forced (signs-only) ones: a choice saved as "not forced"
+  // never lands on a track now known to be forced (the server flags unlabeled ones).
+  const forcedOk = (track: TrackLike) => saved.forced === undefined || Boolean(track.forced) === saved.forced
   if (saved.index != null) {
-    const byIndex = candidates.find((track) => track.index === saved.index && codecOk(track))
+    const byIndex = candidates.find((track) => track.index === saved.index && codecOk(track) && forcedOk(track))
     if (byIndex) return byIndex
   }
   if (saved.title) {
@@ -194,7 +209,7 @@ function pickTrack(
     const byForced = candidates.find((track) => Boolean(track.forced) === saved.forced && codecOk(track))
     if (byForced) return byForced
   }
-  return candidates.find(codecOk) || candidates[0]
+  return candidates.find((track) => codecOk(track) && !track.forced) || candidates.find(codecOk) || candidates[0]
 }
 
 // Which audio track to start on — always a real track of THIS file. A saved choice

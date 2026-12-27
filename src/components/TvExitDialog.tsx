@@ -8,7 +8,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { useI18n } from "@/i18n/I18nProvider"
-import { exitApp, isTV } from "@/lib/tv"
+import { exitApp, focusElement, isTV } from "@/lib/tv"
 
 const noSubscribe = () => () => {}
 
@@ -17,11 +17,14 @@ export default function TvExitDialog() {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const stayRef = useRef<HTMLButtonElement>(null)
+  /** Where the remote was: staying goes back there. */
+  const wasRef = useRef<HTMLElement | null>(null)
 
   useEffect(() => {
     if (!tv) return
     const ask = (event: Event) => {
       event.preventDefault()
+      wasRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
       setOpen(true)
     }
     window.addEventListener("flick:tv-exit", ask)
@@ -30,9 +33,16 @@ export default function TvExitDialog() {
 
   if (!tv) return null
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    // Not `modal`: that locks the page behind (styles on <body>), and the box took a second
+    // and a half to work out all of the home again. The remote stays in it anyway (tv.ts).
+    <Dialog open={open} onOpenChange={setOpen} modal={false}>
+      {open && <div aria-hidden="true" className="fixed inset-0 z-50 animate-page-fade bg-black/40" />}
       <DialogContent
         showCloseButton={false}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          if (wasRef.current?.isConnected) focusElement(wasRef.current)
+        }}
         onOpenAutoFocus={(event) => {
           // Start on "stay": a stray OK doesn't close the app.
           event.preventDefault()

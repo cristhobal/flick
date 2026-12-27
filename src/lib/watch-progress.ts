@@ -98,6 +98,25 @@ function readMap<T>(key: string): Record<string, T> {
   }
 }
 
+// The same for reading only (never changed by its caller): the text is parsed again
+// just when it's another one. Every card on screen asks for its state (getWatchState).
+const parsed = new Map<string, { text: string | null; map: Record<string, unknown> }>()
+
+function peekMap<T>(key: string): Record<string, T> {
+  if (typeof window === "undefined") return {}
+  let text: string | null
+  try {
+    text = window.localStorage.getItem(key)
+  } catch {
+    return {}
+  }
+  const known = parsed.get(key)
+  if (known && known.text === text) return known.map as Record<string, T>
+  const map = readMap<T>(key)
+  parsed.set(key, { text, map })
+  return map
+}
+
 function writeMap(key: string, map: object) {
   try {
     window.localStorage.setItem(key, JSON.stringify(map))
@@ -314,9 +333,8 @@ export function recordPlaybackActivity(
 // ---- reading ----
 
 /** Resume points that still count: not older than their episode's completion. */
-function liveEntries(): WatchProgressEntry[] {
-  const watched = readWatched()
-  return Object.values(readAll()).filter((entry) => {
+function liveEntries(progress: ProgressMap = readAll(), watched: WatchedMap = readWatched()): WatchProgressEntry[] {
+  return Object.values(progress).filter((entry) => {
     if (!entry || !entry.id || !(entry.duration > 0)) return false
     const done = watched[entry.id]
     return !done || done.completedAt < entry.updatedAt
@@ -345,9 +363,9 @@ export interface WatchState {
 }
 
 export function getWatchState(id: string): WatchState {
-  const watchedMap = readWatched()
+  const watchedMap = peekMap<WatchedEntry>(WATCHED_STORAGE_KEY)
   const watched = Boolean(watchedMap[id])
-  const live = liveEntries()
+  const live = liveEntries(peekMap<WatchProgressEntry>(STORAGE_KEY), watchedMap)
   let entry = live.find((candidate) => candidate.id === id) || null
   if (!entry) {
     // A series: its newest resume point — unless finishing an episode came after it,

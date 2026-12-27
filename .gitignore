@@ -29,3 +29,6 @@ pnpm-debug.log*
 
 # Android TV build of the local library (scripts/tv-server.mjs)
 dist-tv/
+
+# Python bytecode (scripts/detect-audio-language.py)
+__pycache__/

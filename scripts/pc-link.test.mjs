@@ -1,0 +1,175 @@
+// VICIO WEB ↔ PC (src/lib/pc-link.ts), with a pretend browser.
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import { registerHooks, stripTypeScriptTypes } from "node:module"
+import { beforeEach, mock, test } from "node:test"
+import { fileURLToPath } from "node:url"
+
+// Vite's part: the `@/` alias and the build's constants.
+registerHooks({
+  resolve(specifier, context, next) {
+    if (specifier === "@/lib/tv") return { url: "data:text/javascript,export const isVicioApp = () => globalThis.__app", shortCircuit: true }
+    return next(specifier, context)
+  },
+  load(url, context, next) {
+    if (!url.includes("/src/lib/pc-link.ts")) return next(url, context)
+    const source = readFileSync(fileURLToPath(url.split("?")[0]), "utf8").replaceAll("import.meta.env", "globalThis.__env")
+    return { format: "module", source: stripTypeScriptTypes(source), shortCircuit: true }
+  },
+})
+
+const PC = "mi-pc.tail0000.ts.net"
+const WEB = "https://withflick.vercel.app"
+const settle = () => new Promise((resolve) => setImmediate(() => setImmediate(resolve)))
+
+let page
+let loads = 0
+
+/** Opens the page at `url`; `pc` is what the PC answers ({ disk } or an Error). */
+async function open(url, { linked, pc = { disk: true }, accept = true, app = false, local = false } = {}) {
+  const target = new URL(url)
+  const storage = new Map(linked ? [["vicio-pc", linked]] : [])
+  page = { went: null, asked: [], confirms: [], storage, pc, listeners: {} }
+  const location = {
+    get hash() { return target.hash },
+    pathname: target.pathname,
+    search: target.search,
+    hostname: target.hostname,
+    replace: (to) => (page.went = to),
+  }
+  const on = (type, listener) => (page.listeners[type] ??= []).push(listener)
+  const define = (name, value) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
+  define("__env", { DEV: false })
+  define("__FLICK_LOCAL__", local)
+  define("__app", app)
+  define("location", location)
+  define("localStorage", {
+    getItem: (key) => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value),
+    removeItem: (key) => storage.delete(key),
+  })
+  define("history", { state: null, replaceState: (_state, _title, to) => { page.address = to; target.hash = "" } })
+  define("document", { hidden: false, addEventListener: on })
+  define("window", {
+    addEventListener: on,
+    setInterval: (...args) => setInterval(...args),
+    confirm: (message) => { page.confirms.push(message); return accept },
+  })
+  define("fetch", async (to) => {
+    page.asked.push(String(to))
+    if (page.pc instanceof Error) throw page.pc
+    return { json: async () => page.pc }
+  })
+  const module = await import(`../src/lib/pc-link.ts?${++loads}`)
+  return module
+}
+
+beforeEach(() => {
+  mock.timers.reset()
+  mock.timers.enable({ apis: ["setInterval"] })
+})
+
+test("un navegador sin vincular nunca busca el PC", async () => {
+  ;(await open(`${WEB}/`)).startPcLink()
+  mock.timers.tick(120_000)
+  await settle()
+  assert.deepEqual(page.asked, [])
+  assert.equal(page.went, null)
+})
+
+test("al vincular pregunta una vez, limpia la dirección y abre la misma página en el PC", async () => {
+  ;(await open(`${WEB}/movie/438631-duna?a=1#pc=${PC}`)).startPcLink()
+  await settle()
+  assert.equal(page.confirms.length, 1)
+  assert.equal(page.address, "/movie/438631-duna?a=1")
+  assert.deepEqual(page.asked, [`https://${PC}/api/library-status`])
+  assert.equal(page.went, `https://${PC}/movie/438631-duna?a=1`)
+})
+
+test("si se rechaza el vínculo no se guarda ni se busca", async () => {
+  ;(await open(`${WEB}/#pc=${PC}`, { accept: false })).startPcLink()
+  await settle()
+  assert.equal(page.storage.has("vicio-pc"), false)
+  assert.deepEqual(page.asked, [])
+})
+
+test("solo acepta equipos de una red de Tailscale", async () => {
+  for (const host of ["evil.example.com", "a.b.ts.net.evil.com", "ts.net", "x.ts.net/evil", "user@a.b.ts.net"]) {
+    ;(await open(`${WEB}/#pc=${encodeURIComponent(host)}`)).startPcLink()
+    await settle()
+    assert.deepEqual([page.confirms.length, page.storage.size, page.asked.length], [0, 0, 0], host)
+  }
+  // Nor one written straight into the browser's storage.
+  ;(await open(`${WEB}/`, { linked: "evil.example.com" })).startPcLink()
+  await settle()
+  assert.deepEqual(page.asked, [])
+})
+
+test("ya vinculado no vuelve a preguntar, y #pc=off lo desvincula", async () => {
+  ;(await open(`${WEB}/#pc=${PC}`, { linked: PC })).startPcLink()
+  await settle()
+  assert.equal(page.confirms.length, 0)
+  assert.equal(page.went, `https://${PC}/`)
+  ;(await open(`${WEB}/#pc=off`, { linked: PC })).startPcLink()
+  await settle()
+  assert.equal(page.storage.has("vicio-pc"), false)
+  assert.equal(page.went, null)
+})
+
+test("sin disco o con el PC apagado se queda en la web, y salta cuando vuelve", async () => {
+  for (const pc of [{ disk: false }, new TypeError("Failed to fetch")]) {
+    ;(await open(`${WEB}/`, { linked: PC, pc })).startPcLink()
+    await settle()
+    assert.equal(page.went, null)
+    page.pc = { disk: true }
+    mock.timers.tick(30_000)
+    await settle()
+    assert.equal(page.went, `https://${PC}/`)
+  }
+})
+
+test("recién llegado desde el PC no pregunta de inmediato", async () => {
+  ;(await open(`${WEB}/#pc=${PC}&back`, { linked: PC })).startPcLink()
+  await settle()
+  assert.deepEqual(page.asked, [])
+  mock.timers.tick(30_000)
+  await settle()
+  assert.equal(page.asked.length, 1)
+})
+
+test("no cambia de página mientras se usa ni durante un tráiler", async () => {
+  ;(await open(`${WEB}/`, { linked: PC, pc: { disk: false } })).startPcLink()
+  await settle()
+  page.pc = { disk: true }
+  page.listeners.pointerdown[0]()
+  mock.timers.tick(30_000)
+  await settle()
+  assert.equal(page.went, null)
+  ;(await open(`${WEB}/watch/movie/438631-duna`, { linked: PC })).startPcLink()
+  await settle()
+  assert.deepEqual(page.asked, [])
+})
+
+test("las apps y la página del PC no buscan nada", async () => {
+  ;(await open(`${WEB}/`, { linked: PC, app: true })).startPcLink()
+  ;(await open(`https://${PC}/`, { linked: PC, local: true })).startPcLink()
+  await settle()
+  assert.deepEqual(page.asked, [])
+})
+
+test("sin disco, la página del PC pasa a la web en el mismo título", async () => {
+  const viaTailscale = await open(`https://${PC}/movie/438631-duna`, { local: true })
+  assert.equal(viaTailscale.hasWebCatalog(), true)
+  assert.equal(await viaTailscale.openWebCatalog(), true)
+  assert.equal(page.went, `${WEB}/movie/438631-duna#pc=${PC}&back`)
+
+  const atHome = await open("http://192.168.1.10:4321/", { local: true })
+  await atHome.openWebCatalog()
+  assert.equal(page.went, `${WEB}/`)
+
+  const offline = await open(`https://${PC}/`, { local: true, pc: new TypeError("Failed to fetch") })
+  assert.equal(await offline.openWebCatalog(), false)
+  assert.equal(page.went, null)
+
+  assert.equal((await open(`https://${PC}/`, { local: true, app: true })).hasWebCatalog(), false)
+})

@@ -91,6 +91,10 @@ interface VicioCastBridge {
   stop(): void
   setOffset(ms: number): void
   setRoutePolicy(policy: string): void
+  /** The answer to a hand-off from the TV (src/lib/remote/tv-remote.ts): JSON { id, ok, message }. Newer apps only. */
+  handoffDone?(result: string): void
+  /** "Pasar a la TV": JSON { id, tvId?, relPath, position, playing, audioIndex, subtitle }; answered as `toTvResult`. */
+  sendToTv?(request: string): void
 }
 
 declare global {

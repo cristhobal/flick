@@ -41,11 +41,13 @@ import { useMediaSync } from "@/lib/media-sync"
 import { useAssSubtitle } from "@/lib/ass-renderer"
 import { resolveEpisodeMarkers, type MarkerInterval } from "@/lib/episode-markers"
 import { activeCueHtml, useParsedSubtitles, type SubtitleCue } from "@/lib/vtt-subtitles"
-import { backdropUrl, posterUrl, type Movie } from "@/lib/data"
+import { backdropUrl, posterUrl, stillUrl, type Movie } from "@/lib/data"
 import { getWatchProgress, markWatched, recordPlaybackActivity, saveWatchProgress } from "@/lib/watch-progress"
 import { castOpening, useCastReceiver, type CastPlayerControls } from "@/lib/cast/use-cast-receiver"
 import { cast, castAvailable, onCastHandBack, useCast } from "@/lib/cast/sender"
 import { CastButton, CastPicker, CastSessionPanel } from "@/components/cast/CastControls"
+import { useKeepAwake } from "@/lib/keep-awake"
+import { usePictureInPicture } from "@/lib/pip"
 import {
   fileKey,
   GLOBAL_PREFS_KEY,
@@ -117,6 +119,9 @@ const TRACK_VIEWPORT_CLASS = "max-h-(--track-list-max) overscroll-contain"
 function revealCheckedTrack(viewport: HTMLDivElement | null) {
   viewport?.querySelector<HTMLElement>("[data-state=checked]")?.scrollIntoView({ block: "nearest" })
 }
+/** 1×1 transparent GIF (see the <video>'s poster). */
+const TRANSPARENT_POSTER = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
+
 // Containers no browser opens in a <video> element — always played through remux mode
 // (the server's own list, NON_NATIVE_CONTAINERS, has to match).
 const NON_NATIVE_FILE_RE = /\.(m2ts|mts|ts|mpe?g|avi|wmv|flv)$/i
@@ -227,6 +232,8 @@ const COUNTDOWN_TICK_S = 0.25
 // treating the last N seconds of the file as "credits" — a rough guess, but
 // better than nothing for files without chapter markers.
 const CREDITS_FALLBACK_LAST_S = 45
+// TV: subtitles from the native player's own read of the file (see nativeSubtitle).
+const NATIVE_TV_SUBTITLES = false
 
 // Prefixed Fullscreen API (Safari/iPadOS).
 type FullscreenCapable = HTMLDivElement & { webkitRequestFullscreen?: () => void }
@@ -259,13 +266,28 @@ const LANGUAGE_NAMES: Record<string, string> = {
   tur: "Turco", pol: "Polaco", nld: "Neerlandés", swe: "Sueco",
 }
 
+// A track title without the release site's name stamped on it ("www.hackstore.ac",
+// "Forzados www.hackstore.ac"): that name says nothing about the track, and when it is
+// the whole title the two Spanish tracks read as "www.hackstore.ac" and "Forzados
+// www.hackstore.ac" — the signs-only track looked like the real one. Empty when
+// nothing else is left, so the language name is used instead.
+const SITE_NAME = /(?:https?:\/\/|www\.)[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/\S*)?/gi
+function cleanTitle(title: string): string {
+  const cleaned = title.replace(SITE_NAME, " ")
+  if (cleaned === title) return title.trim()
+  // What held the site name in place: "Forzados - www.x.com", "[www.x.com]".
+  return cleaned.replace(/\[\s*\]|\(\s*\)/g, " ").replace(/^[\s\-|·:]+|[\s\-|·:]+$/g, "").replace(/\s{2,}/g, " ")
+}
+
 // A label that actually disambiguates: language name + any forced/CC marker, and
 // — when two tracks would still read identically — a trailing counter, so a
 // full-dialogue track and a signs-only one that both carry just "spa" don't look
 // like the same option.
 function buildSubtitleLabels(tracks: Track[], fallback: (i: number) => string): string[] {
   const base = tracks.map((track, i) => {
-    if (track.title) return track.title
+    const title = cleanTitle(track.title || "")
+    // A bare "Forzados" says less than "Español (forzados)", which the marks below give.
+    if (title && !(track.forced && /^(forzados?|forced)$/i.test(title))) return title
     const lang = LANGUAGE_NAMES[track.language] || track.language
     if (!lang) return fallback(i)
     const marks: string[] = []
@@ -317,7 +339,7 @@ interface VideoInfo {
 // that would still read identically get a counter so two options never look the same.
 function buildAudioLabels(tracks: Track[], fallback: (i: number) => string): string[] {
   const base = tracks.map((track, i) => {
-    const name = track.title || LANGUAGE_NAMES[track.language] || track.language
+    const name = cleanTitle(track.title || "") || LANGUAGE_NAMES[track.language] || track.language
     const label = [name, track.detail].filter(Boolean).join(" · ")
     return label || fallback(i)
   })
@@ -506,6 +528,8 @@ export default function LocalVideoPlayer({
   const [selectedAudio, setSelectedAudio] = useState(0)
   const [selectedSubtitle, setSelectedSubtitle] = useState<number | null>(null)
   const [playing, setPlaying] = useState(false)
+  // Watching: the phone's screen stays on, at its brightness.
+  useKeepAwake(playing)
   const [currentTime, setCurrentTime] = useState(0)
   const [buffering, setBuffering] = useState(false)
   const [showPauseInfo, setShowPauseInfo] = useState(false)
@@ -1039,10 +1063,12 @@ export default function LocalVideoPlayer({
     : null
   const pgsCuesRef = usePgsSubtitles(pgsSubUrl)
 
-  // TV app, Matroska file, text track: the native player hands the lines over as it
-  // reads the file (native-subtitles.ts) — shown at once, like VLC, with no second read
-  // of the file by the server. Everything else is extracted by the server.
+  // TV app, Matroska file, text track: the native player can hand the lines over as it
+  // reads the file (native-subtitles.ts). Off: the TV takes its subtitles from the
+  // server like the phone and the web do (windows around the playhead, then the whole
+  // track), so every device shows the same lines the same way.
   const nativeSubtitle: NativeSubtitleChoice | null =
+    NATIVE_TV_SUBTITLES &&
     nativeMode &&
     relPath &&
     /\.(mkv|webm)$/i.test(relPath) &&
@@ -1417,6 +1443,7 @@ export default function LocalVideoPlayer({
       video.pause()
     }
   }, [startPlayback])
+
 
   // Opening the player requests playback, including at a saved resume point.
   // Wait for metadata before seeking, then let play() decide whether sound is
@@ -1942,6 +1969,11 @@ export default function LocalVideoPlayer({
             season: media?.seasonNumber || undefined,
             episode: media?.episodeNumber || undefined,
             duration: duration || undefined,
+            image:
+              stillUrl(media?.stillPath ?? null, "original") ||
+              backdropUrl(media?.backdropPath ?? null, "w1280") ||
+              posterUrl(media?.posterPath ?? null, "w500") ||
+              undefined,
           }
         : null,
     video: () => videoRef.current,
@@ -2000,6 +2032,20 @@ export default function LocalVideoPlayer({
     intentPlayingRef.current = false
     videoRef.current?.pause()
   }, [castSession])
+
+  // Phone app: leaving it while the movie plays (fullscreen or not) leaves the movie in
+  // a floating window (lib/pip.ts). In it only the picture and its subtitles show.
+  const inPip = usePictureInPicture(
+    started && playing && !castSession,
+    playing,
+    info?.video?.width || 16,
+    info?.video?.height || 9,
+    (action) => {
+      const video = videoRef.current
+      if (!video || (action === "play") !== video.paused) return
+      togglePlay()
+    },
+  )
 
   // Another title opened on the phone while casting (an episode from the list, a
   // movie from the catalogue): it goes to the TV, from where it was left off.
@@ -2593,6 +2639,7 @@ export default function LocalVideoPlayer({
         "select-none [-webkit-touch-callout:none]"
       )}
       data-pseudo-fullscreen={pseudoFullscreen || undefined}
+      data-pip={inPip || undefined}
       data-cast-collapsed={castCollapsed || undefined}
       onPointerMove={handlePointerMove}
       onPointerDown={handlePointerDown}
@@ -2616,6 +2663,7 @@ export default function LocalVideoPlayer({
               onToggleFullscreen={isTV() ? undefined : toggleFullscreen}
               minimized={castCollapsed}
               skip={castSession.contentId === contentId ? skipAt(castSession.position) : null}
+              image={castSession.contentId === contentId ? castControlsRef.current.media()?.image : null}
               onPrevious={previousEpisode && onPlayNext ? () => onPlayNext(previousEpisode) : undefined}
               onNext={nextEpisode && onPlayNext ? () => onPlayNext(nextEpisode) : undefined}
               onMinimize={touchScreen || narrowScreen ? () => setCastMinimized((value) => !value) : undefined}
@@ -2630,6 +2678,9 @@ export default function LocalVideoPlayer({
         // must not put the raw file URL back.
         src={remuxMode || nativeMode || awaitingChoice ? undefined : src}
         title={title}
+        // A transparent poster: Android's WebView otherwise paints its grey "play"
+        // placeholder until the first frame; loading is black with the loader only.
+        poster={TRANSPARENT_POSTER}
         className="h-full w-full"
         // Native mode: silent clock, sound comes from the separate <audio>. Remux
         // mode: this element plays the sound itself.
@@ -2714,16 +2765,20 @@ export default function LocalVideoPlayer({
       {/* JASSUB (ASS/SSA subtitle renderer) mounts its own <canvas> inside this
           stable, React-childless container — see ass-renderer.ts for why the
           canvas can't be a React element. */}
-      <div ref={assContainerRef} className="pointer-events-none absolute inset-0 z-10" />
+      <div ref={assContainerRef} data-pip-keep className="pointer-events-none absolute inset-0 z-10" />
 
       {/* Styled text-subtitle overlay (VTT/SRT) — our own render, off the audio clock */}
       {!isAssSubtitle && !isPgsSubtitle && (
-        <SubtitleView cues={parsedCues} getTime={getSubtitleTime} />
+        <div data-pip-keep className="contents">
+          <SubtitleView cues={parsedCues} getTime={getSubtitleTime} />
+        </div>
       )}
 
       {/* Blu-ray (PGS) bitmap subtitles */}
       {isPgsSubtitle && (
-        <PgsSubtitleView cuesRef={pgsCuesRef} getTime={getSubtitleTime} videoRef={videoRef} />
+        <div data-pip-keep className="contents">
+          <PgsSubtitleView cuesRef={pgsCuesRef} getTime={getSubtitleTime} videoRef={videoRef} />
+        </div>
       )}
 
       {/* Sound source — hidden, kept in sync with the video above via useMediaSync */}
@@ -2820,75 +2875,29 @@ export default function LocalVideoPlayer({
           data-player-surface
           onClick={() => handleSurfaceTap()}
         >
-          {compact ? (
-            /* Phone layout — its own design, not the desktop card scaled down. On a
-               small screen the picture is the point, so the dim is light and the
-               copy sits along the bottom edge, on a ramp rising from it. A tap on
-               the picture restores the controls; only the time left stays here. */
-            <>
-              <div className="absolute inset-0 bg-black/35" />
-              <div className="absolute inset-x-0 bottom-0 h-[85%] bg-gradient-to-t from-black/95 via-black/70 to-transparent" />
-
-              <div className="absolute inset-x-0 bottom-0 px-4 pb-4 sm:px-6 sm:pb-5">
-                <div className="flex items-end justify-between gap-3">
-                  <div className="min-w-0">
-                    <span className="animate-fade-up stagger-1 inline-flex items-center gap-1.5 rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-white/70 ring-1 ring-white/15 backdrop-blur-sm">
-                      <Pause className="size-2.5 fill-current" />
-                      {t("player.paused")}
-                    </span>
-                    <h2 className="animate-fade-up stagger-2 mt-2 line-clamp-1 text-lg font-bold leading-tight tracking-tight text-white">
-                      {title}
-                    </h2>
-                    {isEpisode && (
-                      <p className="animate-fade-up stagger-2 mt-0.5 line-clamp-1 text-xs text-white/70">
-                        {media.seasonNumber
-                          ? t("player.seasonEpisode", { season: media.seasonNumber, episode: media.episodeNumber || 0 })
-                          : t("player.episode", { episode: media.episodeNumber || 0 })}
-                        {media.episodeTitle && <span className="text-white/50"> · {media.episodeTitle}</span>}
-                      </p>
-                    )}
-                  </div>
-                </div>
-
-                {pauseSynopsis && !tiny && (
-                  <p className="animate-fade-up stagger-3 mt-2.5 line-clamp-2 max-w-lg text-xs leading-relaxed text-white/60">
-                    {pauseSynopsis}
-                  </p>
-                )}
-
-                {duration > 0 && (
-                  <div className="animate-fade-up stagger-3 mt-3 flex items-center gap-3">
-                    <span className="shrink-0 text-[11px] tabular-nums text-white/60">
-                      {t("player.timeLeft", { minutes: Math.max(1, Math.ceil((duration - currentTime) / 60)) })}
-                    </span>
-                  </div>
-                )}
-              </div>
-            </>
-          ) : (
-            <>
+          <>
               <div className="absolute inset-0 bg-black/55" />
               <div className="absolute inset-0 bg-gradient-to-r from-black/90 via-black/65 to-transparent" />
 
               {/* Spacing is per-element rather than one flat gap: the eyebrow belongs tight
                   to the title, the synopsis wants air from the metadata. That rhythm is
                   most of what separates this from a stack of evenly spaced lines. */}
-              <div className="relative flex h-full max-w-2xl flex-col justify-center px-6 sm:px-14">
+              <div className={cn("relative flex h-full max-w-2xl flex-col justify-center", compact ? "max-w-[70%] px-[max(1.5rem,env(safe-area-inset-left))]" : "px-6 sm:px-14")}>
                 <div className="animate-fade-up stagger-1 flex items-center gap-2.5 text-white/45">
-                  <Pause className="size-3.5 fill-current sm:size-4" />
-                  <span className="text-[10px] font-semibold uppercase tracking-[0.22em] sm:text-[11px]">
+                  <Pause className={cn("fill-current", compact ? "size-3" : "size-3.5 sm:size-4")} />
+                  <span className={cn("font-semibold uppercase tracking-[0.22em]", compact ? "text-[9px]" : "text-[10px] sm:text-[11px]")}>
                     {t("player.paused")}
                   </span>
                 </div>
 
                 {/* font-bold, not font-black: at display sizes the heaviest weight closes up
                     the counters and reads as shouting rather than as a title card. */}
-                <h2 className="animate-fade-up stagger-2 mt-3 text-balance text-3xl font-bold leading-[1.05] tracking-tight text-white drop-shadow-[0_2px_14px_rgba(0,0,0,0.55)] sm:mt-4 sm:text-5xl md:text-6xl">
+                <h2 className={cn("animate-fade-up stagger-2 text-balance font-bold leading-[1.05] tracking-tight text-white drop-shadow-[0_2px_14px_rgba(0,0,0,0.55)]", compact ? "mt-2 line-clamp-2 text-2xl" : "mt-3 text-3xl sm:mt-4 sm:text-5xl md:text-6xl")}>
                   {title}
                 </h2>
 
                 {isEpisode && (
-                  <p className="animate-fade-up stagger-2 mt-2.5 text-sm font-medium text-white/85 sm:mt-3 sm:text-base">
+                  <p className={cn("animate-fade-up stagger-2 font-medium text-white/85", compact ? "mt-1.5 line-clamp-1 text-xs" : "mt-2.5 text-sm sm:mt-3 sm:text-base")}>
                     {media.seasonNumber
                       ? t("player.seasonEpisode", { season: media.seasonNumber, episode: media.episodeNumber || 0 })
                       : t("player.episode", { episode: media.episodeNumber || 0 })}
@@ -2901,7 +2910,7 @@ export default function LocalVideoPlayer({
                     construction as the hero's metadata row, so the two read as one app.
                     Built as a list and joined so a missing field never strands a divider. */}
                 {pauseMeta.length > 0 && (
-                  <div className="animate-fade-up stagger-3 mt-3.5 flex flex-wrap items-center gap-x-2.5 gap-y-2 text-xs text-white/60 sm:mt-4 sm:gap-x-3 sm:text-sm">
+                  <div className={cn("animate-fade-up stagger-3 flex flex-wrap items-center text-white/60", compact ? "mt-2.5 gap-x-2 gap-y-1.5 text-[11px]" : "mt-3.5 gap-x-2.5 gap-y-2 text-xs sm:mt-4 sm:gap-x-3 sm:text-sm")}>
                     {pauseMeta.map((item, index) => (
                       <Fragment key={item.key}>
                         {index > 0 && <span aria-hidden className="h-3.5 w-px bg-white/25" />}
@@ -2911,14 +2920,13 @@ export default function LocalVideoPlayer({
                   </div>
                 )}
 
-                {pauseSynopsis && (
-                  <p className="animate-fade-up stagger-4 mt-4 line-clamp-3 max-w-xl text-sm leading-relaxed text-white/65 sm:mt-5 sm:line-clamp-4 sm:text-base">
+                {pauseSynopsis && !tiny && (
+                  <p className={cn("animate-fade-up stagger-4 max-w-xl leading-relaxed text-white/65", compact ? "mt-3 line-clamp-2 text-xs" : "mt-4 line-clamp-3 text-sm sm:mt-5 sm:line-clamp-4 sm:text-base")}>
                     {pauseSynopsis}
                   </p>
                 )}
               </div>
-            </>
-          )}
+          </>
         </div>
       )}
 

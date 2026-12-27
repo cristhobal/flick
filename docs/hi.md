@@ -3,8 +3,8 @@
 <br />
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://img.shields.io/badge/flick-Personal%20Streaming%20Platform-FAFAFA?style=for-the-badge&logo=astro&logoColor=080808&labelColor=FAFAFA">
-  <img alt="flick" src="https://img.shields.io/badge/flick-Personal%20Streaming%20Platform-080808?style=for-the-badge&logo=astro&logoColor=FAFAFA&labelColor=080808">
+  <source media="(prefers-color-scheme: dark)" srcset="https://img.shields.io/badge/VICIO%20WEB-Personal%20Streaming%20Platform-FAFAFA?style=for-the-badge&logo=astro&logoColor=080808&labelColor=FAFAFA">
+  <img alt="VICIO WEB" src="https://img.shields.io/badge/VICIO%20WEB-Personal%20Streaming%20Platform-080808?style=for-the-badge&logo=astro&logoColor=FAFAFA&labelColor=080808">
 </picture>
 
 <br />
@@ -36,7 +36,7 @@ Astro और React पर बने आधुनिक अनुभव में
 
 ## परिचय
 
-**Flick** एक ही इंटरफ़ेस में दो डेटा स्रोत देता है:
+**VICIO WEB** एक ही इंटरफ़ेस में दो डेटा स्रोत देता है:
 
 - **TMDB मोड:** कैटलॉग, खोज, मेटाडेटा, कलाकार, चित्र और उपलब्ध YouTube ट्रेलर।
 - **लोकल मोड:** `F:\Peliculas` में रखी फ़िल्में, सीरीज़, ऐनिमे, ऑडियो ट्रैक और सबटाइटल स्कैन तथा प्ले करना।
@@ -168,4 +168,4 @@ pnpm build
 
 ## अस्वीकरण
 
-Flick एक निजी मीडिया इंटरफ़ेस है। मेटाडेटा और चित्र TMDB से आते हैं। यह प्रोजेक्ट TMDB द्वारा समर्थित या प्रमाणित नहीं है। स्थानीय रूप से होस्ट और चलाए जाने वाले मीडिया की ज़िम्मेदारी उपयोगकर्ता की है।
+VICIO WEB एक निजी मीडिया इंटरफ़ेस है। मेटाडेटा और चित्र TMDB से आते हैं। यह प्रोजेक्ट TMDB द्वारा समर्थित या प्रमाणित नहीं है। स्थानीय रूप से होस्ट और चलाए जाने वाले मीडिया की ज़िम्मेदारी उपयोगकर्ता की है।

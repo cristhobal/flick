@@ -9,51 +9,51 @@ import { TooltipProvider } from "@/components/ui/tooltip"
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" media="(prefers-color-scheme: light)" />
     <link rel="icon" type="image/svg+xml" href="/white-favicon.svg" media="(prefers-color-scheme: dark)" />
-    <link rel="canonical" href="https://flick.app/" />
+    <link rel="canonical" href="https://withflick.vercel.app/" />
     <link rel="preconnect" href="https://image.tmdb.org" crossorigin />
     <link rel="dns-prefetch" href="https://image.tmdb.org" />
     <link rel="preconnect" href="https://api.themoviedb.org" crossorigin />
     <link rel="dns-prefetch" href="https://api.themoviedb.org" />
 
     <!-- Primary Meta Tags -->
-    <title>Flick — Tu plataforma personal de streaming</title>
-    <meta name="title" content="Flick — Tu plataforma personal de streaming" />
-    <meta name="description" content="Flick es tu plataforma para explorar películas, series y anime desde TMDB." />
+    <title>VICIO WEB — Tu plataforma personal de streaming</title>
+    <meta name="title" content="VICIO WEB — Tu plataforma personal de streaming" />
+    <meta name="description" content="VICIO WEB es tu plataforma para explorar películas, series y anime." />
     <meta name="theme-color" content="#000000" />
     <meta name="robots" content="index, follow" />
     <meta name="language" content="en" />
 
     <!-- Open Graph / Facebook -->
     <meta property="og:type" content="website" />
-    <meta property="og:url" content="https://flick.app/" />
-    <meta property="og:title" content="Flick — Tu plataforma personal de streaming" />
-    <meta property="og:description" content="Flick es tu plataforma para explorar películas, series y anime desde TMDB." />
-    <meta property="og:image" content="https://flick.app/flick-logo.svg" />
+    <meta property="og:url" content="https://withflick.vercel.app/" />
+    <meta property="og:title" content="VICIO WEB — Tu plataforma personal de streaming" />
+    <meta property="og:description" content="VICIO WEB es tu plataforma para explorar películas, series y anime." />
+    <meta property="og:image" content="https://withflick.vercel.app/vicio-og.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:site_name" content="Flick" />
+    <meta property="og:site_name" content="VICIO WEB" />
     <meta property="og:locale" content="en_US" />
 
     <!-- Twitter / X -->
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:url" content="https://flick.app/" />
-    <meta name="twitter:title" content="Flick — Tu plataforma personal de streaming" />
-    <meta name="twitter:description" content="Flick es tu plataforma para explorar películas, series y anime desde TMDB." />
-    <meta name="twitter:image" content="https://flick.app/flick-logo.svg" />
+    <meta name="twitter:url" content="https://withflick.vercel.app/" />
+    <meta name="twitter:title" content="VICIO WEB — Tu plataforma personal de streaming" />
+    <meta name="twitter:description" content="VICIO WEB es tu plataforma para explorar películas, series y anime." />
+    <meta name="twitter:image" content="https://withflick.vercel.app/vicio-og.png" />
 
     <!-- JSON-LD Structured Data -->
     <script is:inline type="application/ld+json">
       {
         "@context": "https://schema.org",
         "@type": "WebApplication",
-        "name": "Flick",
-        "url": "https://flick.app/",
-        "description": "Flick es tu plataforma para explorar películas, series y anime desde TMDB.",
+        "name": "VICIO WEB",
+        "url": "https://withflick.vercel.app/",
+        "description": "VICIO WEB es tu plataforma para explorar películas, series y anime.",
         "applicationCategory": "Multimedia",
         "operatingSystem": "All",
         "author": {
           "@type": "Organization",
-          "name": "Flick"
+          "name": "VICIO WEB"
         },
         "offers": {
           "@type": "Offer",
@@ -81,32 +81,26 @@ import { TooltipProvider } from "@/components/ui/tooltip"
       })()
     </script>
     <script is:inline>
-      // Flick TV app (Android TV WebView): 10-foot layout, see src/lib/tv.ts.
-      // The page is laid out 1280 CSS px wide (desktop layout, everything
-      // scaled 1.5x on a 1080p TV) before the first paint.
       (function() {
-        // VICIO's own apps (the TV app, and the phone app: VicioMobile) carry VICIO's
-        // name, logo and opening; the website stays flick. `?vicio` previews it.
-        var vicio = /FlickTV|VicioMobile/.test(navigator.userAgent) || /[?&](tv|vicio)(=|&|$)/.test(location.search);
-        if (vicio) {
-          document.documentElement.setAttribute("data-vicio", "");
-          document.title = "Vicio";
-          if (!/FlickTV/.test(navigator.userAgent) && !/[?&]tv(=|&|$)/.test(location.search)) {
-            document.write('<script src="/vicio-intro.js"><\/script>');
-          }
-        }
-      })();
-      (function() {
+        // The apps (TV: FlickTV, phone: VicioMobile) are called Vicio; the website, VICIO WEB.
         // `?tv` previews the TV layout in a desktop browser.
-        if (!/FlickTV/.test(navigator.userAgent) && !/[?&]tv(=|&|$)/.test(location.search)) return;
+        var tv = /FlickTV/.test(navigator.userAgent) || /[?&]tv(=|&|$)/.test(location.search);
+        if (tv || /VicioMobile/.test(navigator.userAgent)) document.title = "Vicio";
+        if (!tv) return;
+        // Vicio's TV app (Android TV WebView): 10-foot layout, see src/lib/tv.ts.
+        // The page is laid out 1280 CSS px wide (desktop layout, everything
+        // scaled 1.5x on a 1080p TV) before the first paint.
         document.documentElement.setAttribute("data-tv", "");
         var viewport = document.querySelector('meta[name="viewport"]');
         if (viewport) viewport.setAttribute("content", "width=1280, viewport-fit=cover");
-        // The TV app is called Vicio; its opening paints with the first frame
-        // (public/vicio-intro.js). Nothing of this runs outside the TV layout.
-        document.title = "Vicio";
-        document.write('<script src="/vicio-intro.js"><\/script>');
       })();
+    </script>
+    <!-- VICIO's opening: paints with the first frame. -->
+    <script is:inline src="/vicio-intro.js"></script>
+    <script>
+      // The library on the PC's disk, for the browsers linked to it.
+      import { startPcLink } from "@/lib/pc-link"
+      startPcLink()
     </script>
     <script is:inline>
       (function() {

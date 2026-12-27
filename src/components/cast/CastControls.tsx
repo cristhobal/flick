@@ -27,10 +27,13 @@ import {
   X,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { useI18n } from "@/i18n/I18nProvider"
 import { cast, useCast, type CastAudioRoute, type CastDevice, type CastSessionView } from "@/lib/cast/sender"
 import type { CastMode } from "@/lib/cast/protocol"
 import { cn } from "@/lib/utils"
+import { useKeepAwake } from "@/lib/keep-awake"
+import { tvRemote } from "@/lib/remote/tv-remote"
 
 const CARD = "rounded-xl border border-neutral-800 bg-neutral-950/95 text-neutral-200 shadow-2xl backdrop-blur"
 const OFFSET_LIMIT_MS = 800
@@ -68,6 +71,49 @@ function RouteIcon({ route, className }: { route: CastAudioRoute | null; classNa
   return <Smartphone className={className} />
 }
 
+/**
+ * One of the remote's choices (audio, subtitles, speed) as the app's own
+ * menu: a native <select> opens Android's system picker instead. The menu
+ * opens inside [container] (the panel), so it also shows in fullscreen.
+ */
+function PanelSelect({
+  label,
+  value,
+  options,
+  onChange,
+  container,
+}: {
+  label: string
+  value: string
+  options: { value: string; label: string }[]
+  onChange: (value: string) => void
+  container: HTMLElement | null
+}) {
+  return (
+    <Select value={value} onValueChange={onChange}>
+      <SelectTrigger
+        size="sm"
+        aria-label={label}
+        title={label}
+        className="max-w-48 border-white/15 bg-black/40 text-xs text-white backdrop-blur-md hover:bg-white/10 [&_svg:not([class*='text-'])]:text-white/70"
+      >
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent
+        container={container}
+        side="top"
+        className="z-[80] max-h-72 border-neutral-800 bg-neutral-950/95 text-neutral-200 backdrop-blur-xl"
+      >
+        {options.map((option) => (
+          <SelectItem key={option.value} value={option.value} className="text-sm focus:bg-neutral-800 focus:text-white">
+            {option.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
+}
+
 /** "Conectar dispositivo": the TVs on the network, pairing, and the two ways to cast. */
 export function CastPicker({
   onClose,
@@ -83,6 +129,14 @@ export function CastPicker({
   const state = useCast()
   const [chosen, setChosen] = useState<CastDevice | null>(null)
   const [code, setCode] = useState("")
+  const [moving, setMoving] = useState<"sending" | { failed: string } | null>(null)
+  const moveToTv = (tvId: string) => {
+    setMoving("sending")
+    void tvRemote.sendToTv({ tvId }).then((result) => {
+      if (result.ok) onClose()
+      else setMoving({ failed: result.message || "error" })
+    })
+  }
   const codeRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -197,6 +251,20 @@ export function CastPicker({
             <p className="mb-1 flex items-center gap-2 text-sm text-white">
               <Tv className="size-4" /> {current.name}
             </p>
+            <button
+              type="button"
+              disabled={moving === "sending"}
+              onClick={() => moveToTv(current.id)}
+              className="rounded-lg border border-neutral-800 px-3 py-3 text-left hover:bg-white/10 disabled:opacity-60"
+            >
+              <span className="flex items-center gap-2 text-sm font-medium text-white">
+                {moving === "sending" && <Loader2 className="size-4 animate-spin" />}
+                {moving === "sending" ? t("cast.moveToTvSending") : t("cast.moveToTv")}
+              </span>
+              <span className="block text-xs text-neutral-400">
+                {moving && moving !== "sending" ? t("cast.moveToTvFailed", { reason: moving.failed }) : t("cast.moveToTvHint")}
+              </span>
+            </button>
             <button type="button" onClick={() => onStart(current.id, "tv")} className="rounded-lg border border-neutral-800 px-3 py-3 text-left hover:bg-white/10">
               <span className="block text-sm font-medium text-white">{t("cast.modeTv")}</span>
               <span className="block text-xs text-neutral-400">{t("cast.modeTvHint")}</span>
@@ -233,7 +301,10 @@ export function CastSessionPanel({
   skip = null,
   onPrevious,
   onNext,
+  image,
 }: {
+  /** This title's picture, as the phone knows it (the TV's state may not carry one). */
+  image?: string | null
   session: CastSessionView
   audioOptions: { index: number; label: string }[]
   subtitleOptions: { index: number; label: string }[]
@@ -253,6 +324,10 @@ export function CastSessionPanel({
   const state = useCast()
   const [scrub, setScrub] = useState<number | null>(null)
   const [showSync, setShowSync] = useState(false)
+  // The TV is playing and this is its remote (maybe its sound): keep the phone's screen on.
+  useKeepAwake(session.playing)
+  // Where the remote's menus open (inside the panel: it may be in fullscreen).
+  const [panel, setPanel] = useState<HTMLDivElement | null>(null)
   // The position moves between snapshots: extrapolate it for a smooth bar.
   const [, tick] = useState(0)
   const receivedAt = useRef(performance.now())
@@ -359,6 +434,16 @@ export function CastSessionPanel({
     )
   }
 
+  // The episode's (or title's) picture behind the remote, darkened so the controls read.
+  const wallpaper = session.media?.image || image
+  const wallpaperStyle = wallpaper
+    ? {
+        backgroundImage: `linear-gradient(to bottom, rgba(0,0,0,0.55), rgba(0,0,0,0.72) 50%, rgba(0,0,0,0.92)), url("${wallpaper.replace(/"/g, "%22")}")`,
+        backgroundSize: "cover",
+        backgroundPosition: "center",
+      }
+    : undefined
+
   return (
     // A phone in portrait: the whole screen is the remote (the picture is on the TV);
     // elsewhere it takes the picture's place.
@@ -366,10 +451,13 @@ export function CastSessionPanel({
       className={cn(
         "inset-0 flex flex-col gap-3 overflow-y-auto overscroll-contain text-white",
         screen || fullscreen
-          ? "fixed z-[70] justify-center bg-background px-5 py-6 sm:px-8 portrait:gap-10"
+          ? // The whole height: what plays at the top, the transport in the middle, the timeline and options at the bottom.
+            "fixed z-[70] justify-between bg-background px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-[max(1.25rem,env(safe-area-inset-top))] sm:px-8"
           : "absolute z-50 justify-between bg-gradient-to-b from-black/85 via-black/70 to-black/90 p-3 sm:p-5",
         fullscreen && "absolute"
       )}
+      style={wallpaperStyle}
+      ref={setPanel}
       data-cast-panel
     >
       <div className="flex items-start justify-between gap-2 max-sm:flex-col max-sm:gap-3">
@@ -425,7 +513,7 @@ export function CastSessionPanel({
         </div>
       </div>
 
-      <div className="flex items-center justify-center gap-4">
+      <div className={cn("flex items-center justify-center gap-4", (screen || fullscreen) && "min-h-24 flex-1 sm:gap-8")}>
         {onPrevious && (
           <Button variant="ghost" size="icon" aria-label={t("player.previous")} title={t("player.previous")} className="size-11 rounded-full text-white hover:bg-white/10" onClick={onPrevious}>
             <SkipBack className="size-5" fill="currentColor" />
@@ -494,40 +582,36 @@ export function CastSessionPanel({
             </Button>
           )}
           {audioOptions.length > 1 && (
-            <select
-              aria-label={t("player.audio")}
-              value={session.audioIndex}
-              onChange={(event) => cast.command("audio", Number(event.target.value))}
-              className="max-w-40 rounded-md border border-neutral-700 bg-neutral-900 px-2 py-1 text-xs text-white"
-            >
-              {audioOptions.map((option) => (
-                <option key={option.index} value={option.index}>{option.label}</option>
-              ))}
-            </select>
+            <PanelSelect
+              label={t("player.audio")}
+              value={String(session.audioIndex)}
+              options={audioOptions.map((option) => ({ value: String(option.index), label: option.label }))}
+              onChange={(value) => cast.command("audio", Number(value))}
+              container={panel}
+            />
           )}
           {subtitleOptions.length > 0 && (
-            <select
-              aria-label={t("player.subtitles")}
-              value={session.subtitle === null ? "off" : session.subtitle}
-              onChange={(event) => cast.command("subtitle", event.target.value === "off" ? null : Number(event.target.value))}
-              className="max-w-40 rounded-md border border-neutral-700 bg-neutral-900 px-2 py-1 text-xs text-white"
-            >
-              <option value="off">{t("player.off")}</option>
-              {subtitleOptions.map((option) => (
-                <option key={option.index} value={option.index}>{option.label}</option>
-              ))}
-            </select>
+            <PanelSelect
+              label={t("player.subtitles")}
+              value={session.subtitle === null ? "off" : String(session.subtitle)}
+              options={[
+                { value: "off", label: t("player.off") },
+                ...subtitleOptions.map((option) => ({ value: String(option.index), label: option.label })),
+              ]}
+              onChange={(value) => cast.command("subtitle", value === "off" ? null : Number(value))}
+              container={panel}
+            />
           )}
-          <select
-            aria-label={t("player.speed")}
-            value={session.rate}
-            onChange={(event) => cast.command("rate", Number(event.target.value))}
-            className="rounded-md border border-neutral-700 bg-neutral-900 px-2 py-1 text-xs text-white"
-          >
-            {RATES.map((rate) => (
-              <option key={rate} value={rate}>{rate}x</option>
-            ))}
-          </select>
+          <PanelSelect
+            label={t("player.speed")}
+            value={String(session.rate)}
+            options={(RATES.includes(session.rate) ? RATES : [...RATES, session.rate].sort((a, b) => a - b)).map((rate) => ({
+              value: String(rate),
+              label: `${rate}x`,
+            }))}
+            onChange={(value) => cast.command("rate", Number(value))}
+            container={panel}
+          />
         </div>
 
         {showSync && session.mode === "phone" && (

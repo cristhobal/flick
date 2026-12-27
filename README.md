@@ -3,8 +3,8 @@
 <br />
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://img.shields.io/badge/flick-Personal%20Streaming%20Platform-FAFAFA?style=for-the-badge&logo=astro&logoColor=080808&labelColor=FAFAFA">
-  <img alt="flick" src="https://img.shields.io/badge/flick-Personal%20Streaming%20Platform-080808?style=for-the-badge&logo=astro&logoColor=FAFAFA&labelColor=080808">
+  <source media="(prefers-color-scheme: dark)" srcset="https://img.shields.io/badge/VICIO%20WEB-Personal%20Streaming%20Platform-FAFAFA?style=for-the-badge&logo=astro&logoColor=080808&labelColor=FAFAFA">
+  <img alt="VICIO WEB" src="https://img.shields.io/badge/VICIO%20WEB-Personal%20Streaming%20Platform-080808?style=for-the-badge&logo=astro&logoColor=FAFAFA&labelColor=080808">
 </picture>
 
 <br />
@@ -36,7 +36,7 @@ Browse movies, series, and anime through an Astro + React experience inspired by
 
 ## Overview
 
-**Flick** provides two data modes from the same interface, selected automatically by environment — no manual toggling per deploy:
+**VICIO WEB** provides two data modes from the same interface, selected automatically by environment — no manual toggling per deploy:
 
 - **TMDB mode** (production, `withflick.vercel.app`) for catalog discovery, search, metadata, cast information, artwork, and YouTube trailers. This is the only mode compiled into the production build.
 - **Local mode** (`pnpm dev` only) scans a real local media folder on disk and plays the actual video files — with real-time audio-track and subtitle switching — instead of trailers.
@@ -122,7 +122,7 @@ pnpm dev
 
 ### TMDB
 
-TMDB mode loads catalog data directly in the browser. Content only exposes the play action when an actual trailer is available; otherwise Flick shows the title information without opening an empty player.
+TMDB mode loads catalog data directly in the browser. Content only exposes the play action when an actual trailer is available; otherwise VICIO WEB shows the title information without opening an empty player.
 
 For Vercel, configure this environment variable for Production, Preview, and Development:
 
@@ -138,7 +138,7 @@ Local mode only runs under `pnpm dev`. A Vite dev-only plugin (`scripts/local-me
 DATA_SOURCE=local
 PUBLIC_DATA_SOURCE=local
 
-# Optional — if unset, Flick looks for a "Peliculas" folder automatically:
+# Optional — if unset, VICIO WEB looks for a "Peliculas" folder automatically:
 # any drive letter on Windows (D:\Peliculas, E:\Peliculas, ...), mounted
 # volumes on Linux/macOS (/run/media, /media, /mnt, /srv, /Volumes), and common
 # home-folder locations (~/Peliculas, ~/Videos/Peliculas, ~/Movies/Peliculas).
@@ -213,6 +213,23 @@ Only titles that actually exist in the folder are shown — the catalog is not p
 
 ---
 
+## Your library from anywhere (Tailscale)
+
+The website shows the TMDB catalog to everyone. In a browser linked to your PC it opens your own library instead, whenever the PC is on and its movies disk is connected; when it isn't, the website carries on as usual.
+
+1. On the PC, build and serve the library, and publish it inside your tailnet only (never on the internet):
+
+   ```bash
+   node scripts/tv-server.mjs --build
+   tailscale serve --bg 4321
+   ```
+
+2. On each device, with Tailscale connected, open the website once with your PC's name: `https://withflick.vercel.app/#pc=<pc>.<tailnet>.ts.net`. The browser may ask for permission to reach your local network: allow it. `#pc=off` unlinks it.
+
+The address is kept in that browser only; it isn't part of the website or this repository. With the website on another domain, set `PUBLIC_VICIO_WEB_URL` and `VICIO_WEB_ORIGINS` (see `.env.example`).
+
+---
+
 ## Deployment
 
 1. Import `https://github.com/cristhobal/flick` into Vercel.
@@ -254,4 +271,4 @@ Before submitting changes, ensure both type checking and the production build co
 
 ## Disclaimer
 
-Flick is a personal media interface. TMDB metadata and images are provided by TMDB. The project is not endorsed or certified by TMDB. Users are responsible for the media they access and host locally.
+VICIO WEB is a personal media interface. TMDB metadata and images are provided by TMDB. The project is not endorsed or certified by TMDB. Users are responsible for the media they access and host locally.

@@ -5,6 +5,9 @@
 //   node scripts/tv-server.mjs --build   # build dist-tv/ first, then serve
 //   node scripts/tv-server.mjs           # serve the existing dist-tv/
 //
+// Browsers get the same page: at home, or anywhere through Tailscale (`tailscale serve`),
+// where VICIO WEB opens it while the disk is connected (src/lib/pc-link.ts).
+//
 // This only runs on this PC. The build goes to dist-tv/ (FLICK_TV_BUILD=1, see
 // astro.config.mjs); the Vercel deployment builds dist/ without it and never
 // contains the local-library code or this server.
@@ -55,7 +58,10 @@ if (!existsSync(join(distDir, "index.html"))) {
 
 const { localMediaDevPlugin } = await import("./local-media-server.mjs")
 const { handleCastUpgrade } = await import("./cast-hub.mjs")
-const middlewares = []
+const { handleArtwork } = await import("./artwork-pack.mjs")
+const { handleTitles } = await import("./title-details.mjs")
+const { handleLibraryStatus } = await import("./library-status.mjs")
+const middlewares = [handleArtwork, handleTitles, handleLibraryStatus]
 localMediaDevPlugin().configureServer({ middlewares: { use: (fn) => middlewares.push(fn) } })
 
 const TYPES = {

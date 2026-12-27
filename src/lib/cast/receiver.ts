@@ -9,6 +9,7 @@
 import { CastClock } from "@/lib/cast/clock"
 import type { CastCommand, CastMedia, CastMode } from "@/lib/cast/protocol"
 import { isTV } from "@/lib/tv"
+import { tvRemote } from "@/lib/remote/tv-remote"
 
 const DEVICE_ID_KEY = "vicio-cast-device"
 const CLOCK_PING_MS = 2000
@@ -98,6 +99,8 @@ class CastReceiver {
       for (let i = 0; i < CLOCK_BURST; i++) window.setTimeout(() => this.send(this.clock.ping()), i * 60)
       window.clearInterval(this.pingTimer)
       this.pingTimer = window.setInterval(() => this.send(this.clock.ping()), CLOCK_PING_MS)
+      // Remote control from the PC (Hermes): this connection carries it too.
+      tvRemote.connect((message) => this.send(message))
     }
     ws.onmessage = (event) => {
       let message: Record<string, unknown>
@@ -131,6 +134,9 @@ class CastReceiver {
     switch (message.type) {
       case "time":
         this.clock.pong(message as { id: number; c: number; s: number })
+        return
+      case "remote":
+        void tvRemote.handle(message as { id: string; action: string; value?: unknown })
         return
       case "pair-show":
         this.showPairing(String(message.code), String(message.phoneName || ""), Number(message.expiresIn) || 120000)

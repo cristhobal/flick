@@ -2,10 +2,10 @@
 
 // A section of the TV app (Movies, Series, Anime, the whole catalogue): the
 // navigation rail, the section's title, filter tabs (genres, or kinds of title),
-// the sort order and a poster grid. Long lists render in pages as the remote moves
-// down, so the box never lays out hundreds of cards at once.
+// the sort order and a poster grid. Long lists are built as the remote moves down
+// (TvPosterGrid), so the box never lays out hundreds of cards at once.
 import { useEffect, useMemo, useRef, useState } from "react"
-import MovieCard from "@/components/MovieCard"
+import TvPosterGrid from "@/components/TvPosterGrid"
 import { TvRail } from "@/components/TvHome"
 import type { Movie } from "@/lib/data"
 import { useI18n } from "@/i18n/I18nProvider"
@@ -32,7 +32,6 @@ interface TvBrowseProps {
 
 type Sort = "recent" | "rating" | "alpha"
 
-const PAGE = 48
 const COLUMNS = 5
 
 export default function TvBrowse({
@@ -50,7 +49,6 @@ export default function TvBrowse({
   const { t } = useI18n()
   const [groupId, setGroupId] = useState(() => (groups.some((g) => g.id === initialGroup) ? initialGroup! : groups[0]?.id ?? ""))
   const [sort, setSort] = useState<Sort>("recent")
-  const [visible, setVisible] = useState(PAGE)
   const firstTabRef = useRef<HTMLButtonElement>(null)
   const group = groups.find((g) => g.id === groupId) ?? groups[0]
 
@@ -67,11 +65,6 @@ export default function TvBrowse({
     const active = document.querySelector<HTMLElement>("[data-tv-group][aria-pressed=true]") ?? firstTabRef.current
     if (active) focusElement(active)
   }, [])
-
-  const choose = (id: string) => {
-    setGroupId(id)
-    setVisible(PAGE)
-  }
 
   const sorts: { id: Sort; label: string }[] = [
     { id: "recent", label: t("category.recent") },
@@ -109,7 +102,7 @@ export default function TvBrowse({
                 data-tv-group
                 data-tv-fill
                 aria-pressed={option.id === group?.id}
-                onClick={() => choose(option.id)}
+                onClick={() => setGroupId(option.id)}
                 className={tab(option.id === group?.id)}
               >
                 {option.label}
@@ -118,18 +111,7 @@ export default function TvBrowse({
           </div>
         )}
 
-        <div className="grid gap-x-6 gap-y-7" style={{ gridTemplateColumns: `repeat(${COLUMNS}, minmax(0, 1fr))` }}>
-          {items.slice(0, visible).map((movie, i) => (
-            <div
-              key={`${movie.type}-${movie.tmdbId}-${movie.id}`}
-              onFocus={() => {
-                if (i >= visible - COLUMNS * 2 && visible < items.length) setVisible((count) => count + PAGE)
-              }}
-            >
-              <MovieCard movie={movie} onPlay={onPlay} onDetails={onDetails} index={i} />
-            </div>
-          ))}
-        </div>
+        <TvPosterGrid key={`${group?.id}-${sort}`} items={items} columns={COLUMNS} onPlay={onPlay} onDetails={onDetails} />
       </div>
     </div>
   )

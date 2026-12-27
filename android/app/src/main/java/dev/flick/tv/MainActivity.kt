@@ -1,5 +1,6 @@
 package dev.flick.tv
 
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
@@ -10,8 +11,11 @@ import android.os.Bundle
 import android.util.Log
 import android.view.Choreographer
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityManager
+import android.view.accessibility.AccessibilityNodeProvider
 import android.view.inputmethod.InputMethodManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
@@ -42,9 +46,14 @@ class MainActivity : ComponentActivity() {
     private lateinit var root: FrameLayout
     private lateinit var webView: WebView
     private lateinit var splash: View
+    /** VICIO's opening, over everything until the page is ready. */
+    private var opening: Opening? = null
+    /** The page loaded now tells the opening how it goes (public/vicio-intro.js). */
+    @Volatile private var openingFollowed = false
     private lateinit var servers: ServerFinder
     private lateinit var videoLayer: FrameLayout
     private lateinit var nativePlayer: NativePlayer
+    private val artwork = Artwork()
     private val capabilitiesJson by lazy { NativePlayer.capabilities(this).toString() }
     private var fullscreenView: View? = null
     private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
@@ -63,12 +72,12 @@ class MainActivity : ComponentActivity() {
         launchPath = launchPathOf(intent)
         servers = ServerFinder(this)
 
-        // The VICIO "V", on the app's background around it: exactly the first frame of the page's
-        // opening (public/vicio-intro.js: a box 40.8% of the screen's height,
-        // centred), so the hand-over to it can't be seen.
+        // The VICIO "V", on the app's background around it: exactly what the launcher
+        // shows while it opens the app, and the first frame of the opening, so neither
+        // hand-over can be seen.
         splash = FrameLayout(this).apply {
             setBackgroundColor(BACKGROUND)
-            val size = (resources.displayMetrics.heightPixels * 0.408f).toInt()
+            val size = Opening.isotypeSize(resources.displayMetrics.heightPixels)
             addView(android.widget.ImageView(this@MainActivity).apply {
                 setImageResource(R.drawable.vicio_isotype)
                 scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
@@ -78,7 +87,17 @@ class MainActivity : ComponentActivity() {
             setBackgroundColor(Color.BLACK)
             addView(splash)
         }
+        // From the start in the window: adding a surface to it later makes Android
+        // rebuild the window's own, a black frame.
+        opening = Opening(this, ::openingOver).also(root::addView)
         setContentView(root)
+
+        // The PC is looked for while the WebView starts, which takes about a second.
+        servers.find { found ->
+            sought = true
+            soughtServer = found
+            if (::webView.isInitialized) chooseSource()
+        }
 
         // The system's launch screen is plain (values-v31/themes.xml): the V is
         // this one, on screen from the first frame. Everything else waits for that
@@ -98,7 +117,8 @@ class MainActivity : ComponentActivity() {
             .addPathHandler("/", BundledUiHandler(assets))
             .build()
 
-        webView = WebView(this).apply {
+        screenReader = screenReaderOn()
+        webView = PageView(this).apply {
             setBackgroundColor(BACKGROUND)
             overScrollMode = WebView.OVER_SCROLL_NEVER
             isVerticalScrollBarEnabled = false
@@ -119,11 +139,12 @@ class MainActivity : ComponentActivity() {
                 override fun shouldInterceptRequest(
                     view: WebView,
                     request: WebResourceRequest,
-                ): WebResourceResponse? = assetLoader.shouldInterceptRequest(request.url)
+                ): WebResourceResponse? = artwork.response(request.url) ?: assetLoader.shouldInterceptRequest(request.url)
 
                 override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                     // A new page owns no native playback.
                     stopNative()
+                    openingFollowed = false
                 }
 
                 // The splash hands over to the page once the page's opening is on
@@ -134,6 +155,8 @@ class MainActivity : ComponentActivity() {
                 override fun onPageFinished(view: WebView, url: String) {
                     hideSplash()
                     watchHydration()
+                    // Not our page (or an old one): nobody will say when it's ready.
+                    if (!openingFollowed) opening?.finish()
                 }
 
                 override fun onReceivedError(
@@ -204,6 +227,54 @@ class MainActivity : ComponentActivity() {
         chooseSource()
     }
 
+    /** Someone listens to the screen (TalkBack, a braille display), or not. */
+    private var screenReader = false
+
+    private fun screenReaderOn(): Boolean =
+        getSystemService(AccessibilityManager::class.java)
+            ?.getEnabledAccessibilityServiceList(
+                AccessibilityServiceInfo.FEEDBACK_SPOKEN or AccessibilityServiceInfo.FEEDBACK_BRAILLE,
+            )?.isNotEmpty() == true
+
+    /**
+     * The WebView, describing its page to accessibility services only when one of them
+     * reads the screen. Any service switches that on otherwise — also those that just
+     * watch the remote's keys, like MyOS's Home button — and the page was then
+     * described all over again on every press: ~100 ms of the box's time each.
+     */
+    private inner class PageView(context: Context) : WebView(context) {
+        override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider? =
+            if (screenReader) super.getAccessibilityNodeProvider() else null
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // It may have been switched on in Settings meanwhile.
+        screenReader = screenReaderOn()
+    }
+
+    /** The opening has opened on the app: nothing is left of it. */
+    private fun openingOver() {
+        val view = opening ?: return
+        opening = null
+        splash.visibility = View.GONE
+        root.removeView(view)
+        if (::webView.isInitialized) webView.evaluateJavascript("window.__vicioOpened&&window.__vicioOpened()", null)
+    }
+
+    /** The remote can't reach the app under the opening: an OK would press Play. */
+    @SuppressLint("RestrictedApi")
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val opening = opening ?: return super.dispatchKeyEvent(event)
+        if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+            if (event.action == KeyEvent.ACTION_UP) finish()
+            return true
+        }
+        if (event.isSystem) return super.dispatchKeyEvent(event) // volume…
+        if (event.action == KeyEvent.ACTION_DOWN) opening.skip()
+        return true
+    }
+
     override fun onRestart() {
         super.onRestart()
         // Back from the background on the bundled UI: the PC may be up now.
@@ -212,10 +283,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** The PC has been looked for, and where it is (null: nowhere). */
+    private var sought = false
+    private var soughtServer: String? = null
+
     private fun chooseSource() {
-        servers.find { found ->
-            if (found != null) loadServer(found) else loadBundled()
-        }
+        if (!sought) return // called again once it's known
+        soughtServer?.let(::loadServer) ?: loadBundled()
     }
 
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
@@ -294,6 +368,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         if (::nativePlayer.isInitialized) nativePlayer.release()
         servers.shutdown()
+        artwork.shutdown()
         if (::webView.isInitialized) webView.destroy()
         super.onDestroy()
     }
@@ -313,6 +388,31 @@ class MainActivity : ComponentActivity() {
         /** public/vicio-intro.js: the opening is painted (its first frame is this splash's V). */
         @JavascriptInterface
         fun introShown() = runOnUiThread { hideSplash() }
+
+        /** The opening is the app's and it's on: this page is to tell it how it goes. */
+        @JavascriptInterface
+        fun openingActive(): Boolean {
+            openingFollowed = opening != null
+            return openingFollowed
+        }
+
+        /** How much of what the page loads is in (0–1). */
+        @JavascriptInterface
+        fun openingProgress(done: Double) {
+            opening?.progress = done.toFloat()
+        }
+
+        /** The page's first screen is built: once it's also drawn, the opening ends on it. */
+        @JavascriptInterface
+        fun openingReady() = runOnUiThread {
+            if (isDestroyed) return@runOnUiThread
+            webView.postVisualStateCallback(1, object : WebView.VisualStateCallback() {
+                override fun onComplete(requestId: Long) {
+                    splash.visibility = View.GONE
+                    opening?.finish()
+                }
+            })
+        }
 
         @JavascriptInterface
         fun exitApp() = runOnUiThread { finish() }
@@ -341,6 +441,33 @@ class MainActivity : ComponentActivity() {
         fun deviceName(): String =
             android.provider.Settings.Global.getString(contentResolver, android.provider.Settings.Global.DEVICE_NAME)
                 ?.takeIf { it.isNotBlank() } ?: android.os.Build.MODEL
+
+        /**
+         * Gets the artwork in [pathsJson] (["/w342/abc.jpg", …]) from the PC into memory
+         * (see Artwork). [keep]: for as long as the app is open. The page hears how it goes
+         * in `__vicioArtwork(id, settled, ended)`. False: there's no PC to ask.
+         */
+        @JavascriptInterface
+        fun loadArtwork(id: Int, pathsJson: String, keep: Boolean): Boolean {
+            val origin = server ?: return false
+            val paths = try {
+                org.json.JSONArray(pathsJson).let { list -> List(list.length()) { list.getString(it) } }
+            } catch (_: org.json.JSONException) {
+                return false
+            }
+            var told = 0L
+            artwork.load(origin, paths, keep) { settled, ended ->
+                val now = android.os.SystemClock.uptimeMillis()
+                if (ended || now - told >= 200) {
+                    told = now
+                    runOnUiThread {
+                        if (!isDestroyed) webView.evaluateJavascript(
+                            "window.__vicioArtwork&&window.__vicioArtwork($id,$settled,$ended)", null)
+                    }
+                }
+            }
+            return true
+        }
 
         // ---- Native playback (src/lib/native-video.ts) ----
 

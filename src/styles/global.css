@@ -74,10 +74,12 @@
     --chart-3: oklch(0.442 0.017 285.786);
     --chart-4: oklch(0.37 0.013 285.805);
     --chart-5: oklch(0.274 0.006 286.033);
-    --sidebar: oklch(0.21 0.006 285.885);
+    /* The side menu's accent is VICIO's own neutral (the buttons' white on zinc), not
+       the shadcn preset's blue. */
+    --sidebar: oklch(0.141 0.005 285.823);
     --sidebar-foreground: oklch(0.985 0 0);
-    --sidebar-primary: oklch(0.488 0.243 264.376);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
+    --sidebar-primary: oklch(0.92 0.004 286.32);
+    --sidebar-primary-foreground: oklch(0.21 0.006 285.885);
     --sidebar-accent: oklch(0.274 0.006 286.033);
     --sidebar-accent-foreground: oklch(0.985 0 0);
     --sidebar-border: oklch(1 0 0 / 10%);
@@ -750,16 +752,6 @@
   background-color: rgba(0, 0, 0, 0.45);
 }
 
-/* ===== VICIO's apps (TV and phone, html[data-vicio]) =====
-   The side menu's accent is the app's own neutral (the buttons' white on
-   zinc), not the shadcn preset's blue. The website (flick) keeps its own. */
-html[data-vicio]:not(.light) {
-  --sidebar: oklch(0.141 0.005 285.823);
-  --sidebar-primary: oklch(0.92 0.004 286.32);
-  --sidebar-primary-foreground: oklch(0.21 0.006 285.885);
-  --sidebar-accent: oklch(0.274 0.006 286.033);
-}
-
 /* ===== Android TV (Flick TV app, html[data-tv], see src/lib/tv.ts) =====
    The page is laid out 1280 CSS px wide (desktop layout at 1.5x on a 1080p
    TV) with MyOS's type scale and edge margins. Focus looks like the MyOS launcher: a white 3px ring 3px out, and
@@ -847,69 +839,76 @@ html[data-tv] [data-player-root] [data-player-episode] img {
 html[data-tv] [data-player-root] [data-player-episode]:focus-visible img {
   transform: scale(1.04);
 }
-/* Artwork tiles (posters, episode stills, cast photos). */
-html[data-tv] .cursor-pointer:has(img),
-html[data-tv] .cv-card [tabindex] {
+/* Entrances let go of their element once played. Holding on to the last frame (the
+   website's `both`) looks the same — that frame is the resting state — but kept every
+   poster an "animated" layer for good: the box composed the screen in four passes per
+   frame instead of one. */
+html[data-tv] :is(.animate-page-fade, .animate-page-enter, .animate-fade-in, .animate-fade-up, .animate-scale-in) {
+  animation-fill-mode: backwards;
+}
+/* Posters (TvPoster). Each one has its own layer, grown by the compositor; the ring and
+   the shadow of the focused one are its row's (TvHalo, moved by tv.ts). */
+.tv-poster {
   transition: transform 300ms var(--ease-tv);
   will-change: transform;
 }
-html[data-tv] .cursor-pointer:has(img):focus-visible,
-html[data-tv] .cv-card [tabindex]:focus-visible {
-  position: relative;
+@keyframes tv-poster-in {
+  from { opacity: 0; translate: 0 10px; }
+}
+.tv-poster-in {
+  animation: tv-poster-in 260ms var(--ease-decel) backwards;
+}
+html[data-tv] .tv-poster:focus-visible {
+  outline: none !important;
   z-index: 10;
   transform: scale(1.07);
-  box-shadow: 0 1.25rem 2.5rem -0.5rem rgb(0 0 0 / 0.65);
+  /* Its resting shadow (shadow-md) stays as is. */
+  box-shadow: revert-layer;
 }
-/* Cards skip rendering off screen (content-visibility: auto), which also
-   clips their painting to the card's box: the focus ring around it and the
-   grown card were cut off. The focused card paints normally. */
-/* On the TV every card is rendered up front: skipped ones had to lay out, paint
-   and decode their poster as they scrolled in, and showed empty meanwhile. */
-html[data-tv] .cv-card {
-  content-visibility: visible;
-  position: relative;
-}
-html[data-tv] .cv-card:focus-within {
-  /* Each card is its own stacking context (its entry animation): raise the
-     whole card so its ring and shadow paint over the neighbours.
-     (:focus-within, not :has(:focus-visible): Chromium 113 re-checked :has()
-     across every card on each press.) */
-  z-index: 10;
-}
-/* The lift's shadow, done like MyOS (lib/launcher/focus.ts there): a fixed shadow
-   on its own layer that fades in and grows with the poster. Changing the poster's
-   own box-shadow re-rastered the whole poster (artwork included) on every press,
-   both the card leaving and the one arriving. The poster is the card's only
-   child, so this box is the poster's. Same look, same timing. */
-html[data-tv] .cv-card::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  box-shadow: 0 1.25rem 2.5rem -0.5rem rgb(0 0 0 / 0.65);
-  opacity: 0;
-  will-change: transform, opacity;
-  transition: transform 300ms var(--ease-tv), opacity 300ms var(--ease-tv);
-}
-html[data-tv] .cv-card:focus-within::before {
-  opacity: 1;
-  transform: scale(1.07);
-}
-html[data-tv] .cv-card:focus-within:has([data-tv-pressed])::before {
+html[data-tv] .tv-poster[data-tv-pressed]:focus-visible {
   transform: scale(1.02);
   transition-duration: 150ms;
 }
-html[data-tv] .cv-card > .cursor-pointer:focus-visible {
-  /* Its resting shadow (shadow-md) stays as is: the deep one is the ::before. */
-  box-shadow: revert-layer;
+/* lucide's star and play, filled, as images (TvPoster). */
+.tv-icon-star {
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23ffb900' stroke='%23ffb900' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z'/%3E%3C/svg%3E") center / contain no-repeat;
 }
-/* The artwork's hover zoom is off on the TV (the tile grows instead): its own
-   compositor layer, one more per card, only cost memory. */
-html[data-tv] .cv-card img {
-  will-change: auto;
+.tv-icon-play {
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23fff' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.tv-halo,
+.tv-halo > i {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+.tv-halo > i {
+  opacity: 0;
+  will-change: transform, opacity;
+}
+.tv-halo-ring {
+  z-index: 11;
+  outline: 4px solid var(--tv-focus);
+  outline-offset: 4px;
+}
+.tv-halo-shadow {
+  z-index: 9;
+  box-shadow: 0 1.25rem 2.5rem -0.5rem rgb(0 0 0 / 0.65);
+}
+/* Other artwork tiles (a filmography…). */
+html[data-tv] .cursor-pointer:not(.tv-poster):has(img) {
+  transition: transform 300ms var(--ease-tv);
+  will-change: transform;
+}
+html[data-tv] .cursor-pointer:not(.tv-poster):has(img):focus-visible {
+  position: relative;
+  z-index: 10;
+  transform: scale(1.07);
+  box-shadow: 0 1.25rem 2.5rem -0.5rem rgb(0 0 0 / 0.65);
 }
 /* OK held (long press, src/lib/tv.ts): the card sinks back, as in MyOS. */
-html[data-tv] .cursor-pointer:has(img)[data-tv-pressed]:focus-visible {
+html[data-tv] .cursor-pointer:not(.tv-poster):has(img)[data-tv-pressed]:focus-visible {
   transform: scale(1.02);
   transition-duration: 150ms;
 }
@@ -918,7 +917,7 @@ html[data-tv] article[data-tv-layer] {
   pointer-events: auto;
 }
 /* Hover zoom of the artwork stays off: the tile itself grows. */
-html[data-tv] .cursor-pointer:has(img):focus-visible img {
+html[data-tv] .cursor-pointer:not(.tv-poster):has(img):focus-visible img {
   transform: none;
 }
 /* Rows scroll sideways, which clips anything outside them: room for the
@@ -970,23 +969,60 @@ html[data-tv] .text-\[11px\] { font-size: 13px; }
 
 /* ─── TV home (src/components/TvHome.tsx) ───────────────────────────────
    The navigation rail: icons only, 4.6rem wide; with the remote inside it opens to
-   show the labels, over the page and a dark scrim (transform/opacity only). */
+   show the labels, over the page and a dark scrim (transform/opacity only).
+   It is always laid out open, 17rem wide: opening slides its panel in from the left,
+   and a window with it that shows the entries — which move the other way, so they stay
+   put while more of them comes into view. Animating its width laid it out and painted
+   it again on every frame. */
 .tv-rail {
   position: fixed;
   inset-block: 0;
   left: 0;
   z-index: 40;
-  display: flex;
-  flex-direction: column;
-  width: 4.6rem;
-  padding: 1.75rem 0.7rem 1.5rem;
-  background: linear-gradient(90deg, rgb(0 0 0 / 0.8), rgb(0 0 0 / 0));
-  transition: width 320ms var(--ease-tv, ease), background-color 320ms ease, box-shadow 320ms ease;
-}
-.tv-rail:focus-within {
   width: 17rem;
+  pointer-events: none;
+  --tv-rail-tucked: 12.4rem;
+}
+/* Closed: a shade under the icons. */
+.tv-rail::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 4.6rem;
+  background: linear-gradient(90deg, rgb(0 0 0 / 0.8), rgb(0 0 0 / 0));
+}
+.tv-rail-panel,
+.tv-rail-window,
+.tv-rail-content {
+  position: absolute;
+  inset: 0;
+  will-change: transform;
+  transition: transform 320ms var(--ease-tv, ease);
+}
+.tv-rail-panel {
   background: linear-gradient(90deg, #0c0c0e 0%, #0c0c0e 70%, rgb(12 12 14 / 0.94) 100%);
   box-shadow: 1px 0 0 rgb(255 255 255 / 0.06), 3rem 0 5rem rgb(0 0 0 / 0.6);
+  transform: translateX(calc(-1 * var(--tv-rail-tucked)));
+  opacity: 0;
+  will-change: transform, opacity;
+  transition: transform 320ms var(--ease-tv, ease), opacity 160ms ease;
+}
+.tv-rail-window {
+  overflow: hidden;
+  transform: translateX(calc(-1 * var(--tv-rail-tucked)));
+}
+.tv-rail-content {
+  display: flex;
+  flex-direction: column;
+  padding: 1.75rem 0.7rem 1.5rem;
+  transform: translateX(var(--tv-rail-tucked));
+}
+.tv-rail:focus-within :is(.tv-rail-panel, .tv-rail-window, .tv-rail-content) {
+  transform: none;
+}
+.tv-rail:focus-within .tv-rail-panel {
+  opacity: 1;
 }
 /* The page behind steps back while the rail is open. */
 .tv-rail-scrim {
@@ -996,9 +1032,10 @@ html[data-tv] .text-\[11px\] { font-size: 13px; }
   pointer-events: none;
   background: rgb(0 0 0 / 0.55);
   opacity: 0;
+  will-change: opacity;
   transition: opacity 320ms ease;
 }
-.tv-rail-scrim:has(+ .tv-rail:focus-within) {
+.tv-rail:focus-within + .tv-rail-scrim {
   opacity: 1;
 }
 .tv-rail-logo {
@@ -1028,6 +1065,7 @@ html[data-tv] .text-\[11px\] { font-size: 13px; }
 }
 .tv-rail-item {
   position: relative;
+  pointer-events: auto;
   display: flex;
   align-items: center;
   gap: 1rem;
@@ -1098,6 +1136,16 @@ html[data-tv] .text-\[11px\] { font-size: 13px; }
 .tv-home-body {
   left: 6.4rem;
 }
+/* The home, and put away behind another screen (HomePage): laid out as it was, but the
+   browser neither draws it nor works anything out for it until it's back. */
+.tv-home-layer {
+  position: fixed;
+  inset: 0;
+  contain: strict;
+}
+.tv-home-layer.tv-away {
+  content-visibility: hidden;
+}
 /* No ring on the rail and billboard buttons: they fill white when focused. */
 html[data-tv] .tv-billboard-in button:focus-visible,
 html[data-tv] [data-tv-fill]:focus-visible {
@@ -1108,15 +1156,14 @@ html[data-tv] [data-tv-fill]:focus-visible {
   to { opacity: 1; }
 }
 .tv-backdrop-in {
-  animation: tv-backdrop-in 600ms ease both;
-  mask-image: linear-gradient(90deg, transparent 0%, #000 30%);
+  animation: tv-backdrop-in 600ms ease backwards;
 }
 @keyframes tv-billboard-in {
   from { opacity: 0; transform: translateY(0.6rem); }
   to { opacity: 1; transform: none; }
 }
 .tv-billboard-in {
-  animation: tv-billboard-in 420ms var(--ease-tv, ease) both;
+  animation: tv-billboard-in 420ms var(--ease-tv, ease) backwards;
 }
 
 /* ─── TV detail page (src/components/TvDetail.tsx) ─────────────────────── */
@@ -1217,10 +1264,41 @@ html[data-tv] .tv-cast:focus-visible::before {
   padding: 0 0 3.6rem 6.4rem;
 }
 .tv-hero-backdrop {
-  animation: tv-backdrop-in 700ms ease both;
+  animation: tv-backdrop-in 700ms ease backwards;
 }
 .tv-home-rows {
   margin-top: -1.4rem;
   padding-left: 6.4rem;
 }
 
+
+/* Phone app, floating window (lib/pip.ts, which marks the page with data-pip-window
+   meanwhile): the picture and its subtitles only. */
+[data-pip] > :not(video):not([data-pip-keep]) {
+  display: none !important;
+}
+/* Out of fullscreen the window shows the whole page: the player takes all of it,
+   over the header, the details and everything else. */
+[data-pip] {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 2147483647 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  max-width: none !important;
+  max-height: none !important;
+  margin: 0 !important;
+  border-radius: 0 !important;
+  background: #000 !important;
+  visibility: visible !important;
+}
+html[data-pip-window] body {
+  overflow: hidden !important;
+}
+html[data-pip-window] body * {
+  visibility: hidden;
+}
+html[data-pip-window] [data-pip],
+html[data-pip-window] [data-pip] * {
+  visibility: visible;
+}

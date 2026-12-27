@@ -59,7 +59,7 @@ export default function Header({
   const mobileSearchInputRef = useRef<HTMLInputElement>(null)
   const scrollViewport = useScrollViewport()
   const tv = useSyncExternalStore(noSubscribe, isTV, () => false)
-  const vicio = useSyncExternalStore(noSubscribe, isVicioApp, () => false)
+  const vicioApp = useSyncExternalStore(noSubscribe, isVicioApp, () => false)
 
   useEffect(() => {
     if (!scrollViewport) return
@@ -103,13 +103,7 @@ export default function Header({
           {...(tv ? { "data-tv-skip": "", tabIndex: -1 } : {})}
           className="flex min-w-0 shrink-0 cursor-pointer items-center"
         >
-          {vicio ? (
-            <VicioWordmark className="h-5 w-auto text-white sm:h-6" />
-          ) : (
-            <span className="text-xl font-bold tracking-tighter text-white sm:text-2xl">
-              flick
-            </span>
-          )}
+          <VicioWordmark className="h-5 w-auto text-white sm:h-6" />
         </button>
         <span className="mx-3 hidden h-5 w-px shrink-0 bg-white/20 sm:block" />
 
@@ -264,7 +258,7 @@ export default function Header({
               <SheetHeader className="shrink-0 gap-0 border-b border-sidebar-border/60 px-5 pt-6 pb-4">
                 <div className="flex items-center justify-between">
                   <SheetTitle className="text-xl font-bold tracking-tighter text-sidebar-foreground">
-                    {vicio ? <VicioWordmark className="h-5 w-auto" /> : "flick"}
+                    <VicioWordmark className="h-5 w-auto" />
                   </SheetTitle>
                   <SheetClose asChild>
                     <Button
@@ -341,7 +335,7 @@ export default function Header({
 
               <SheetFooter className="shrink-0 gap-0 border-t border-sidebar-border/60 px-5 py-4">
                 <p className="text-[11px] font-medium text-sidebar-foreground/35">
-                  {vicio ? "VICIO" : "flick"} &middot; {new Date().getFullYear()}
+                  {vicioApp ? "VICIO" : "VICIO WEB"} &middot; {new Date().getFullYear()}
                 </p>
               </SheetFooter>
             </SheetContent>

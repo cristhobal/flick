@@ -82,6 +82,10 @@ interface MovieCardProps {
   // "Continue Watching" progress, 0-1 — draws a thin filled bar along the
   // poster's bottom edge when set.
   progressRatio?: number
+  /** TV: only the preview, opened over this poster (TvPoster) right away. */
+  tvAnchor?: HTMLDivElement
+  /** The preview over `tvAnchor` closed. */
+  onTvClose?: () => void
 }
 
 export default function MovieCard({
@@ -90,6 +94,8 @@ export default function MovieCard({
   onDetails,
   index = 0,
   progressRatio: progressRatioProp,
+  tvAnchor,
+  onTvClose,
 }: MovieCardProps) {
   const [showExpanded, setShowExpanded] = useState(false)
   const [isHoveringCard, setIsHoveringCard] = useState(false)
@@ -108,7 +114,7 @@ export default function MovieCard({
   const synopsisAnimatingRef = useRef(false)
   const showTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined)
   const hideTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined)
-  const cardRef = useRef<HTMLDivElement>(null)
+  const cardRef = useRef<HTMLDivElement>(tvAnchor ?? null)
   const previewIdRef = useRef(`preview-${movie.id}-${index}`)
   const synopsisRef = useRef<HTMLDivElement>(null)
   // The description's natural height has to be read off an inner box: the element that
@@ -330,7 +336,7 @@ export default function MovieCard({
   // TV: no mouse to hover with, so holding OK on the card opens the preview
   // (src/lib/tv.ts fires flick:tv-longpress), like MyOS's app options. The
   // remote then moves inside it; Back closes it and returns to the card.
-  const posterRef = useRef<HTMLDivElement>(null)
+  const posterRef = useRef<HTMLDivElement>(tvAnchor ?? null)
   const [tvOpen, setTvOpen] = useState(false)
   useEffect(() => {
     const card = cardRef.current
@@ -354,9 +360,17 @@ export default function MovieCard({
       setShowSynopsis(false)
       setShowExpanded(true)
     }
+    if (tvAnchor) return open()
     card.addEventListener("flick:tv-longpress", open)
     return () => card.removeEventListener("flick:tv-longpress", open)
-  }, [])
+  }, [tvAnchor])
+
+  // Closed, however it was: TvPoster takes this away.
+  const wasExpandedRef = useRef(false)
+  useEffect(() => {
+    if (wasExpandedRef.current && !showExpanded) onTvClose?.()
+    wasExpandedRef.current = showExpanded
+  }, [showExpanded, onTvClose])
 
   // Closed any other way (another card's preview, a scroll) it is no longer
   // the remote's.
@@ -397,7 +411,8 @@ export default function MovieCard({
   }
 
   const imgSrc = posterUrl(movie.posterPath, "w342")
-  const bgSrc = backdropUrl(movie.backdropPath, "w780")
+  // On the TV, the one its page shows: already loaded (tv-preload.ts).
+  const bgSrc = backdropUrl(movie.backdropPath, tvAnchor ? "w1280" : "w780")
   const playableMovie = resolvedTrailerUrl
     ? { ...movie, trailerUrl: resolvedTrailerUrl }
     : movie
@@ -432,7 +447,7 @@ export default function MovieCard({
 
   return (
     <>
-      <div
+      {!tvAnchor && <div
         ref={cardRef}
         className="group/card cv-card animate-fade-up"
         onMouseEnter={handleCardEnter}
@@ -527,7 +542,7 @@ export default function MovieCard({
             )}
           </div>
         </div>
-      </div>
+      </div>}
 
       {/* Netflix-style expanded preview — fixed position to avoid overflow clipping */}
       {showExpanded && createPortal(
