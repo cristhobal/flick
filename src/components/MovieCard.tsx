@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, useRef, useEffect, useCallback, useLayoutEffect } from "react"
-import { createPortal } from "react-dom"
+import HoverPreview from "@/components/HoverPreview"
 import { Button } from "@/components/ui/button"
 import { Play, ChevronDown, Star } from "lucide-react"
 import type { Movie } from "@/lib/data"
@@ -549,157 +549,156 @@ export default function MovieCard({
       </div>}
 
       {/* Netflix-style expanded preview — fixed position to avoid overflow clipping */}
-      {showExpanded && createPortal(
-        <article
-          ref={previewRef}
-          data-tv-layer={tvPreview || undefined}
-          onKeyDown={(event) => {
-            if (event.key === "Escape" && tvPreview) {
-              event.preventDefault()
-              closeTvPreview()
-            }
-          }}
-          className="pointer-events-none fixed z-[9999] w-[min(360px,calc(100vw-24px))] overflow-hidden rounded-md bg-neutral-950/95 shadow-[0_24px_80px_rgba(0,0,0,0.75)] backdrop-blur-2xl animate-scale-in"
-          style={{ left: pos.left, top: pos.top, bottom: pos.bottom }}
-        >
-          <div className="relative aspect-[16/9] w-full overflow-hidden bg-neutral-900">
-            {bgSrc ? (
-              <img src={bgSrc} alt="" className="h-full w-full object-cover transition-transform duration-700 hover:scale-105" />
-            ) : imgSrc ? (
-              <img src={imgSrc} alt="" className="h-full w-full object-cover" />
-            ) : (
-              <div className={`h-full w-full bg-gradient-to-br ${getGenreGradient(movie.genre)}`} />
+      <HoverPreview
+        open={showExpanded}
+        card={cardRef}
+        ref={previewRef}
+        data-tv-layer={tvPreview || undefined}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && tvPreview) {
+            event.preventDefault()
+            closeTvPreview()
+          }
+        }}
+        className="rounded-md bg-neutral-950 shadow-[0_24px_80px_rgba(0,0,0,0.75)]"
+        style={{ left: pos.left, top: pos.top, bottom: pos.bottom }}
+      >
+        <div className="relative aspect-[16/9] w-full overflow-hidden bg-neutral-900">
+          {bgSrc ? (
+            <img src={bgSrc} alt="" className="h-full w-full object-cover transition-transform duration-700 hover:scale-105" />
+          ) : imgSrc ? (
+            <img src={imgSrc} alt="" className="h-full w-full object-cover" />
+          ) : (
+            <div className={`h-full w-full bg-gradient-to-br ${getGenreGradient(movie.genre)}`} />
+          )}
+          <div className="absolute inset-0 bg-gradient-to-t from-[#0a0a0a] via-[rgba(0,0,0,0.2)] to-[rgba(0,0,0,0.1)]" />
+
+          <div className="absolute top-3 right-3 flex items-center gap-2">
+            {movie.quality && (
+              <span className="rounded-md border border-[rgba(255,255,255,0.1)] bg-[rgba(0,0,0,0.55)] px-2 py-1 text-[9px] font-semibold uppercase tracking-wider text-[#fff] backdrop-blur-md">
+                {movie.quality}
+              </span>
             )}
-            <div className="absolute inset-0 bg-gradient-to-t from-[#0a0a0a] via-[rgba(0,0,0,0.2)] to-[rgba(0,0,0,0.1)]" />
-
-            <div className="absolute top-3 right-3 flex items-center gap-2">
-              {movie.quality && (
-                <span className="rounded-md border border-[rgba(255,255,255,0.1)] bg-[rgba(0,0,0,0.55)] px-2 py-1 text-[9px] font-semibold uppercase tracking-wider text-[#fff] backdrop-blur-md">
-                  {movie.quality}
-                </span>
-              )}
-            </div>
-
-            <div
-              className="pointer-events-auto absolute right-4 bottom-4 left-4"
-              onMouseEnter={handlePreviewInteractiveEnter}
-              onMouseLeave={handlePreviewInteractiveLeave}
-            >
-              <h3 className="line-clamp-2 text-lg font-semibold leading-tight text-[#fff] drop-shadow-lg">
-                {movie.title}
-              </h3>
-              <div className="mt-2 flex items-center gap-2 text-[11px] text-[rgba(255,255,255,0.75)]">
-                <span>{movie.year}</span>
-                {runtimeLabel && (
-                  <>
-                    <span className="size-1 rounded-full bg-[rgba(255,255,255,0.4)]" />
-                    <span>{runtimeLabel}</span>
-                  </>
-                )}
-                <span className="ml-auto flex items-center gap-1 font-medium text-[#fff]">
-                  <Star className="size-3 fill-amber-400 text-amber-400" />
-                  {movie.rating}
-                </span>
-              </div>
-            </div>
           </div>
 
           <div
-            className="pointer-events-auto p-4"
+            className="pointer-events-auto absolute right-4 bottom-4 left-4"
             onMouseEnter={handlePreviewInteractiveEnter}
             onMouseLeave={handlePreviewInteractiveLeave}
           >
-            <div className="flex items-center gap-2">
-              {canPlay && (
-                <Button
-                  size="sm"
-                  className="h-9 flex-1 rounded-md bg-white text-xs font-semibold text-black hover:bg-neutral-200"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    if (tvPreview) {
-                      setTvOpen(false)
-                      setShowExpanded(false)
-                    }
-                    onPlay?.(playableMovie)
-                  }}
-                >
-                  <Play className="size-4 fill-black" />
-                  {progressRatio !== undefined ? t("common.resume") : t("common.play")}
-                </Button>
-              )}
-              {movie.description && (
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  title={t("common.details")}
-                  className="size-9 shrink-0 rounded-md text-neutral-400 hover:bg-white/[0.06] hover:text-white"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    toggleSynopsis()
-                  }}
-                >
-                  {/* Points the way the description will open / has opened. */}
-                  <ChevronDown
-                    className={`size-4 transition-transform duration-200 ${
-                      (expandDirection === "up") !== showSynopsis ? "rotate-180" : ""
-                    }`}
-                  />
-                </Button>
-              )}
-            </div>
-
-            <div className="mt-4 flex flex-wrap items-center gap-2 text-[10px] text-neutral-400">
-              {movie.contentRating && (
-                <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-1 font-medium text-neutral-200">
-                  {movie.contentRating}
-                </span>
-              )}
+            <h3 className="line-clamp-2 text-lg font-semibold leading-tight text-[#fff] drop-shadow-lg">
+              {movie.title}
+            </h3>
+            <div className="mt-2 flex items-center gap-2 text-[11px] text-[rgba(255,255,255,0.75)]">
+              <span>{movie.year}</span>
               {runtimeLabel && (
-                <span className="rounded-md border border-white/10 px-2 py-1">
-                  {runtimeLabel}
-                </span>
+                <>
+                  <span className="size-1 rounded-full bg-[rgba(255,255,255,0.4)]" />
+                  <span>{runtimeLabel}</span>
+                </>
               )}
-              <span className="rounded-md border border-white/10 px-2 py-1">
-                {movie.type === "movie" ? t("common.movies") : movie.type === "series" ? t("common.series") : t("common.anime")}
+              <span className="ml-auto flex items-center gap-1 font-medium text-[#fff]">
+                <Star className="size-3 fill-amber-400 text-amber-400" />
+                {movie.rating}
               </span>
             </div>
+          </div>
+        </div>
 
-            {movie.description && (
-              <div
-                ref={synopsisRef}
-                className="overflow-hidden transition-all duration-300 ease-in-out"
-                style={{
-                  maxHeight: showSynopsis ? synopsisHeight : 0,
-                  opacity: showSynopsis ? 1 : 0,
-                  // Slides in from the side the card is growing toward.
-                  transform: showSynopsis ? "translateY(0)" : expandDirection === "up" ? "translateY(8px)" : "translateY(-8px)",
+        <div
+          className="pointer-events-auto p-4"
+          onMouseEnter={handlePreviewInteractiveEnter}
+          onMouseLeave={handlePreviewInteractiveLeave}
+        >
+          <div className="flex items-center gap-2">
+            {canPlay && (
+              <Button
+                size="sm"
+                className="h-9 flex-1 rounded-md bg-white text-xs font-semibold text-black hover:bg-neutral-200"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  if (tvPreview) {
+                    setTvOpen(false)
+                    setShowExpanded(false)
+                  }
+                  onPlay?.(playableMovie)
                 }}
               >
-                <div ref={synopsisContentRef}>
-                  <div className="pt-3">
-                    <p className="line-clamp-4 text-xs leading-relaxed text-neutral-400">
-                      {movie.description}
-                    </p>
-                  </div>
-                  <div className="h-4" />
-                </div>
-              </div>
+                <Play className="size-4 fill-black" />
+                {progressRatio !== undefined ? t("common.resume") : t("common.play")}
+              </Button>
             )}
-
-            <div className={`flex flex-wrap gap-1.5 pt-3${!movie.description ? ' mt-4' : ''}`}>
-              {movie.genre.split(",").map((genre) => genre.trim()).filter(Boolean).slice(0, 4).map((genre) => (
-                <span
-                  key={genre}
-                  className="rounded-full bg-white/[0.05] px-2.5 py-1 text-[10px] text-neutral-400 ring-1 ring-inset ring-white/5"
-                >
-                  {translateGenre(genre, lang)}
-                </span>
-              ))}
-            </div>
+            {movie.description && (
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                title={t("common.details")}
+                className="size-9 shrink-0 rounded-md text-neutral-400 hover:bg-white/[0.06] hover:text-white"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  toggleSynopsis()
+                }}
+              >
+                {/* Points the way the description will open / has opened. */}
+                <ChevronDown
+                  className={`size-4 transition-transform duration-200 ${
+                    (expandDirection === "up") !== showSynopsis ? "rotate-180" : ""
+                  }`}
+                />
+              </Button>
+            )}
           </div>
-        </article>,
-        document.body
-      )}
+
+          <div className="mt-4 flex flex-wrap items-center gap-2 text-[10px] text-neutral-400">
+            {movie.contentRating && (
+              <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-1 font-medium text-neutral-200">
+                {movie.contentRating}
+              </span>
+            )}
+            {runtimeLabel && (
+              <span className="rounded-md border border-white/10 px-2 py-1">
+                {runtimeLabel}
+              </span>
+            )}
+            <span className="rounded-md border border-white/10 px-2 py-1">
+              {movie.type === "movie" ? t("common.movies") : movie.type === "series" ? t("common.series") : t("common.anime")}
+            </span>
+          </div>
+
+          {movie.description && (
+            <div
+              ref={synopsisRef}
+              className="overflow-hidden transition-all duration-300 ease-in-out"
+              style={{
+                maxHeight: showSynopsis ? synopsisHeight : 0,
+                opacity: showSynopsis ? 1 : 0,
+                // Slides in from the side the card is growing toward.
+                transform: showSynopsis ? "translateY(0)" : expandDirection === "up" ? "translateY(8px)" : "translateY(-8px)",
+              }}
+            >
+              <div ref={synopsisContentRef}>
+                <div className="pt-3">
+                  <p className="line-clamp-4 text-xs leading-relaxed text-neutral-400">
+                    {movie.description}
+                  </p>
+                </div>
+                <div className="h-4" />
+              </div>
+            </div>
+          )}
+
+          <div className={`flex flex-wrap gap-1.5 pt-3${!movie.description ? ' mt-4' : ''}`}>
+            {movie.genre.split(",").map((genre) => genre.trim()).filter(Boolean).slice(0, 4).map((genre) => (
+              <span
+                key={genre}
+                className="rounded-full bg-white/[0.05] px-2.5 py-1 text-[10px] text-neutral-400 ring-1 ring-inset ring-white/5"
+              >
+                {translateGenre(genre, lang)}
+              </span>
+            ))}
+          </div>
+        </div>
+      </HoverPreview>
     </>
   )
 }
