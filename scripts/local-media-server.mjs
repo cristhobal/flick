@@ -2,6 +2,7 @@
 // can browse and stream real files instead of TMDB trailers. Registered with `apply: "serve"`
 // so it never runs (and never ships) during `astro build` / production.
 import { createReadStream, existsSync, readdirSync, readFileSync, statSync } from "node:fs"
+import { Readable } from "node:stream"
 import { appendFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { basename, dirname, extname, join, normalize, relative, resolve, sep } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -13,6 +14,7 @@ import { attachCastHub, remoteStatus } from "./cast-hub.mjs"
 import { remoteApiMiddleware } from "./remote-api.mjs"
 import { detectLanguage, spanishVariant } from "./subtitle-language.mjs"
 import { sampleMatroskaSubtitles } from "./matroska-subtitle-sample.mjs"
+import { cachedFastMp4, readFastMp4 } from "./fast-mp4.mjs"
 import { cachedMatroskaAttachments, cachedMatroskaLayout, fontNameTableBytes, readFileRange } from "./matroska-layout.mjs"
 
 // Includes the MPEG-TS family (.m2ts/.mts/.ts — Blu-ray remuxes and camcorder
@@ -364,6 +366,32 @@ function resolveLibraryPath(baseDir, encodedRelPath) {
 // drive: 15-16 MB/s sequential against 33-35 MB/s with 1 MB reads, and a random
 // 4 MB range in 388 ms against 148 ms.
 const VIDEO_READ_CHUNK = 1024 * 1024
+
+/** The TV app's player asks for an MP4 with its table in pieces (scripts/fast-mp4.mjs). */
+async function streamFastMp4(req, res, filePath) {
+  const film = await cachedFastMp4(filePath, statSync(filePath))
+  if (!film) return false
+  const match = /bytes=(\d+)-(\d*)/.exec(req.headers.range ?? "")
+  const start = match ? Number(match[1]) : 0
+  const end = match?.[2] ? Math.min(Number(match[2]), film.size - 1) : film.size - 1
+  res.setHeader("Accept-Ranges", "bytes")
+  if (start > end) {
+    res.statusCode = 416
+    res.setHeader("Content-Range", `bytes */${film.size}`)
+    res.end()
+    return true
+  }
+  res.statusCode = match ? 206 : 200
+  if (match) res.setHeader("Content-Range", `bytes ${start}-${end}/${film.size}`)
+  res.setHeader("Content-Length", end - start + 1)
+  res.setHeader("Content-Type", "video/mp4")
+  const bytes = Readable.from(readFastMp4(film, start, end), { objectMode: false, highWaterMark: VIDEO_READ_CHUNK })
+  bytes.on("error", () => res.destroy())
+  // The player leaves a request halfway on every jump: the file is let go of then.
+  res.on("close", () => bytes.destroy())
+  bytes.pipe(res)
+  return true
+}
 
 function streamVideo(req, res, filePath) {
   let stats
@@ -2506,7 +2534,8 @@ export function localMediaDevPlugin() {
           res.end("Invalid path")
           return
         }
-        streamVideo(req, res, filePath)
+        if (url.searchParams.has("fast") && (await streamFastMp4(req, res, filePath).catch(() => false))) return
+        if (!res.headersSent) streamVideo(req, res, filePath)
       })
     },
   }

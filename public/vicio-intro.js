@@ -37,6 +37,9 @@
     held.id = "vicio-intro"
     held.hidden = true
     root.appendChild(held)
+    // Under it nothing can be seen moving: the page's own animations are over at once
+    // (global.css), instead of drawing it again and again while it loads.
+    root.setAttribute("data-tv-covered", "")
     var told = 0
     var telling = setInterval(function () {
       var loaded = window.__vicioProgress
@@ -51,6 +54,7 @@
     window.__vicioOpened = function () {
       clearInterval(telling)
       held.remove()
+      root.removeAttribute("data-tv-covered")
     }
     return
   }

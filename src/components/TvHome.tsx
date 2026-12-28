@@ -7,7 +7,7 @@
 //   facts, synopsis and Play / Details. It's part of the page: going down to the
 //   rows scrolls it away like everything else, it doesn't stay pinned on top.
 // - rows of posters below; the row under the remote scrolls to the top.
-import { memo, useEffect, useRef, useState } from "react"
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { Clapperboard, Film, Home, Info, Library, Play, Search, Star, Tv } from "lucide-react"
 import TvHalo from "@/components/TvHalo"
 import TvPoster from "@/components/TvPoster"
@@ -15,10 +15,11 @@ import { VicioWordmark } from "@/components/VicioLogo"
 import type { Movie } from "@/lib/data"
 import { backdropUrl, isPlayableMovie, tmdbMediaType, TV_BACKDROP } from "@/lib/data"
 import { useI18n } from "@/i18n/I18nProvider"
-import { focusElement, signalVicioReady } from "@/lib/tv"
+import { focusElement, signalVicioReady, whenResting } from "@/lib/tv"
 import { translateGenres } from "@/i18n/translations"
-import { useGrowing } from "@/lib/use-growing"
+import { useGrowing, useReached } from "@/lib/use-growing"
 import { useWatchState } from "@/lib/use-watch-state"
+import "@/styles/tv-scrims.css"
 
 export interface TvRow {
   title: string
@@ -156,8 +157,7 @@ function Hero({ movie, onPlay, onDetails }: { movie: Movie; onPlay: (movie: Movi
           className="tv-hero-backdrop absolute inset-0 size-full object-cover"
         />
       )}
-      <div className="absolute inset-0 bg-[linear-gradient(90deg,color-mix(in_oklab,var(--background)_92%,transparent)_0%,color-mix(in_oklab,var(--background)_70%,transparent)_28%,color-mix(in_oklab,var(--background)_15%,transparent)_58%,color-mix(in_oklab,var(--background)_0%,transparent)_75%)]" />
-      <div className="absolute inset-0 bg-[linear-gradient(0deg,var(--background)_0%,var(--background)_6%,color-mix(in_oklab,var(--background)_75%,transparent)_18%,color-mix(in_oklab,var(--background)_30%,transparent)_34%,color-mix(in_oklab,var(--background)_0%,transparent)_52%)]" />
+      <div className="tv-scrim-hero absolute inset-0" />
       <div className="tv-hero-content tv-billboard-in relative flex h-full max-w-[52rem] flex-col items-start justify-end">
         {genres.length > 0 && (
           <p className="mb-3 text-[0.95rem] font-semibold tracking-[0.16em] text-white/70 uppercase drop-shadow">{genres.join(" · ")}</p>
@@ -206,22 +206,33 @@ function Hero({ movie, onPlay, onDetails }: { movie: Movie; onPlay: (movie: Movi
  * One row of posters. It only draws again when its own titles change, and only builds the
  * posters in sight and the next ones: a library's rows add up to well over a hundred.
  */
-const Shelf = memo(function Shelf({ row, onPlay, onDetails }: { row: TvRow; onPlay: (movie: Movie) => void; onDetails: (movie: Movie) => void }) {
+const Shelf = memo(function Shelf({ row, still, onPlay, onDetails }: { row: TvRow; still: boolean; onPlay: (movie: Movie) => void; onDetails: (movie: Movie) => void }) {
   const [cards, reach] = useGrowing(row.items.length, { first: 9, step: 3, ahead: 9, limit: 9 })
+  const shelfRef = useRef<HTMLElement>(null)
+  useReached(shelfRef, (element) => {
+    const cell = element.closest<HTMLElement>("[data-index]")
+    if (cell) reach(Number(cell.dataset.index))
+  })
   return (
-    <section data-tv-stop="2.4" className="pb-10">
+    <section ref={shelfRef} data-tv-stop="2.4" className="tv-shelf pb-10">
       <h2 className="mb-4 text-[1.4rem] font-bold tracking-tight text-white">{row.title}</h2>
       <div data-tv-row data-tv-halo-host className="hide-scrollbar relative -mx-4 -my-3 flex gap-5 overflow-x-auto px-4 py-3 pr-10">
         <TvHalo />
         {row.items.slice(0, cards).map((movie, i) => (
-          <div key={`${movie.type}-${movie.tmdbId}-${movie.id}`} className="w-[11.4rem] shrink-0" onFocus={() => reach(i)}>
-            <TvPoster movie={movie} onPlay={onPlay} onDetails={onDetails} index={i} progressRatio={row.progress?.(movie)} />
+          <div key={`${movie.type}-${movie.tmdbId}-${movie.id}`} data-index={i} className="w-[11.4rem] shrink-0">
+            <TvPoster movie={movie} onPlay={onPlay} onDetails={onDetails} index={i} progressRatio={row.progress?.(movie)} still={still} />
           </div>
         ))}
       </div>
     </section>
   )
 })
+
+/** Rows laid out on each side of the viewer's; and how far one has to be to be let go of. */
+const ROWS_READY = 2
+const ROWS_KEPT = 3
+/** The screen opened from here is all built by then. */
+const REWIND_AFTER_MS = 1500
 
 export default function TvHome({
   featured,
@@ -241,11 +252,51 @@ export default function TvHome({
   // The rows in sight first; the others while the remote rests, always two ahead —
   // or, under the opening, all together: quicker, and there is no remote to wait for.
   const [opening] = useState(() => Boolean(document.getElementById("vicio-intro")))
-  const [shelves, reach] = useGrowing(rows.length, { first: 2, step: opening ? rows.length : 1, ahead: 3 })
+  const [shelves, reach] = useGrowing(rows.length, { first: opening ? rows.length : 2, step: opening ? rows.length : 1, ahead: 3 })
+
+  // Only the rows around the viewer are laid out and drawn (data-tv-far, global.css): ten
+  // rows with a layer per poster weighed on every frame, and each move sideways took a
+  // third longer. The next ones are got ready while the remote rests, not on its way.
+  const rowsRef = useRef<HTMLDivElement>(null)
+  const atRef = useRef(-1)
+  const restRef = useRef(() => {})
+  const keepNear = useCallback((ready: number, kept = Infinity) => {
+    Array.from(rowsRef.current?.children ?? []).forEach((shelf, index) => {
+      const away = Math.abs(index - atRef.current)
+      if (away <= ready) shelf.removeAttribute("data-tv-far")
+      else if (away > kept) shelf.setAttribute("data-tv-far", "")
+    })
+  }, [])
+  const settle = useCallback(() => {
+    keepNear(1)
+    restRef.current()
+    restRef.current = whenResting(() => keepNear(ROWS_READY, ROWS_KEPT))
+  }, [keepNear])
+  useLayoutEffect(() => keepNear(ROWS_READY, ROWS_READY), [keepNear, shelves])
+  useEffect(() => () => restRef.current(), [])
+
+  // Laying a row out takes the box 40 ms the first time and next to nothing from then on:
+  // each of the others has its first time while the remote rests, one by one.
+  const complete = loaded && shelves >= rows.length
+  useEffect(() => {
+    if (!complete || !active) return
+    let cancel = () => {}
+    const seen = new Set<Element>()
+    const next = () => {
+      keepNear(-1, ROWS_KEPT)
+      const shelf = Array.from(rowsRef.current?.children ?? []).find((row) => row.hasAttribute("data-tv-far") && !seen.has(row))
+      if (!shelf) return
+      seen.add(shelf)
+      shelf.removeAttribute("data-tv-far")
+      const frame = requestAnimationFrame(() => (cancel = whenResting(next)))
+      cancel = () => cancelAnimationFrame(frame)
+    }
+    cancel = whenResting(next)
+    return () => cancel()
+  }, [complete, active, keepNear])
 
   // The opening (vicio-intro.js) ends once everything is loaded and this screen is
   // built and painted, its hero image decoded (it was preloaded, so this is quick).
-  const complete = loaded && shelves >= rows.length
   useEffect(() => {
     if (!complete) return
     let done = false
@@ -269,16 +320,46 @@ export default function TvHome({
 
   // Back on it from another screen: from the top, on the hero, like the first time.
   const pageRef = useRef<HTMLDivElement>(null)
+  const visitedRef = useRef(new Set<Element>())
+  useReached(pageRef, (element) => {
+    const shelf = element.closest("[data-tv-stop]")
+    const index = Array.prototype.indexOf.call(rowsRef.current?.children ?? [], shelf)
+    if (shelf && index >= 0) {
+      visitedRef.current.add(shelf)
+      reach(index)
+    }
+    if (index === atRef.current) return
+    atRef.current = index
+    settle()
+  })
+  // Put there while the other screen is up: coming back has nothing to work out.
   const wasActiveRef = useRef(active)
+  const rewoundRef = useRef(false)
+  const rewind = useCallback(() => {
+    if (rewoundRef.current) return
+    rewoundRef.current = true
+    // Only the rows the remote has been on: asking each one where it is lays them all out.
+    for (const shelf of visitedRef.current) {
+      const row = shelf.querySelector("[data-tv-row]")
+      if (row) row.scrollLeft = 0
+    }
+    visitedRef.current.clear()
+    pageRef.current?.scrollTo({ top: 0, behavior: "instant" })
+    atRef.current = -1
+    keepNear(ROWS_READY, ROWS_READY)
+  }, [keepNear])
   useEffect(() => {
     const back = active && !wasActiveRef.current
     wasActiveRef.current = active
+    if (!active) {
+      rewoundRef.current = false
+      return whenResting(rewind, REWIND_AFTER_MS)
+    }
     if (!back) return
-    pageRef.current?.scrollTo({ top: 0, behavior: "instant" })
-    for (const row of pageRef.current?.querySelectorAll("[data-tv-row]") ?? []) row.scrollLeft = 0
+    rewind()
     const first = heroRef.current?.querySelector("button")
     if (first) focusElement(first)
-  }, [active])
+  }, [active, rewind])
 
   return (
     <div className="tv-home fixed inset-0 overflow-hidden bg-black">
@@ -290,15 +371,9 @@ export default function TvHome({
         <section ref={heroRef} data-tv-stop="">
           {hero && <Hero movie={hero} onPlay={onPlay} onDetails={onDetails} />}
         </section>
-        <div
-          className="tv-home-rows relative bg-black pb-4"
-          onFocus={(event) => {
-            const shelf = (event.target as HTMLElement).closest("[data-tv-stop]")
-            if (shelf) reach(Array.prototype.indexOf.call(event.currentTarget.children, shelf))
-          }}
-        >
+        <div ref={rowsRef} className="tv-home-rows relative bg-black pb-4">
           {rows.slice(0, shelves).map((row) => (
-            <Shelf key={row.title} row={row} onPlay={onPlay} onDetails={onDetails} />
+            <Shelf key={row.title} row={row} still={opening} onPlay={onPlay} onDetails={onDetails} />
           ))}
         </div>
       </div>

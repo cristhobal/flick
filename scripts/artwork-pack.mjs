@@ -8,6 +8,10 @@
 //
 //   POST /api/artwork        ["/w342/abc.jpg", …]   (TMDB size + file)
 //   POST /api/artwork?once   the same, without keeping them on this PC
+//   POST /api/artwork?remember  only leaves the list here, for the next one
+//   POST /api/artwork?again  the images of that list. The app asks for them as it starts,
+//                            before its page exists: the first thing it gets is the list
+//                            itself, as an image without a name.
 //
 // Answer, for each image as soon as it's here: length of its path (2 bytes), its path,
 // its size (4 bytes; 0 = couldn't get it) and the image. Big-endian.
@@ -17,7 +21,9 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 const TMDB_IMAGES = "https://image.tmdb.org/t/p"
-const storeDir = join(fileURLToPath(new URL("..", import.meta.url)), ".vicio-data", "artwork")
+const dataDir = join(fileURLToPath(new URL("..", import.meta.url)), ".vicio-data")
+const storeDir = join(dataDir, "artwork")
+const LAST_LIST = join(dataDir, "artwork-last.json")
 /** Only TMDB's own names: this is what reaches the disk and the network. */
 const IMAGE = /^\/(w\d{2,4}(?:_and_h\d{2,4}_bestv2)?)\/([A-Za-z0-9]{10,40}\.(?:jpg|png))$/
 const MAX_IMAGES = 4000
@@ -39,12 +45,7 @@ async function getImage({ path, size, file }, keep) {
     const response = await fetch(TMDB_IMAGES + path, { signal: AbortSignal.timeout(TIMEOUT_MS) })
     if (!response.ok) return null
     const image = Buffer.from(await response.arrayBuffer())
-    if (keep && image.length) {
-      // Written apart and renamed: never half an image, whoever reads meanwhile.
-      mkdirSync(dirname(stored), { recursive: true })
-      const partial = `${stored}.${process.pid}-${Math.random().toString(36).slice(2)}`
-      await writeFile(partial, image).then(() => rename(partial, stored)).catch(() => {})
-    }
+    if (keep && image.length) await store(stored, image)
     return image
   } catch {
     return null
@@ -71,16 +72,24 @@ async function readBody(req) {
   return Buffer.concat(parts).toString("utf8")
 }
 
-export async function handleArtwork(req, res, next, load = getImage) {
+/** Written apart and renamed: never half of it, whoever reads meanwhile. */
+async function store(path, bytes) {
+  mkdirSync(dirname(path), { recursive: true })
+  const partial = `${path}.${process.pid}-${Math.random().toString(36).slice(2)}`
+  await writeFile(partial, bytes).then(() => rename(partial, path)).catch(() => {})
+}
+
+export async function handleArtwork(req, res, next, load = getImage, lastList = LAST_LIST) {
   const url = new URL(req.url, "http://tv")
   if (url.pathname !== "/api/artwork") return next()
   if (req.method !== "POST") {
     res.statusCode = 405
     return res.end()
   }
+  const again = url.searchParams.has("again")
   let images = null
   try {
-    images = JSON.parse((await readBody(req)) ?? "").map(parseImage)
+    images = JSON.parse(again ? await readFile(lastList, "utf8").catch(() => "[]") : (await readBody(req)) ?? "").map(parseImage)
   } catch {
     // Not a list.
   }
@@ -89,10 +98,17 @@ export async function handleArtwork(req, res, next, load = getImage) {
     return res.end()
   }
   images = images.filter(Boolean)
+  const list = JSON.stringify(images.map((image) => image.path))
+  if (url.searchParams.has("remember")) {
+    await store(lastList, list)
+    res.statusCode = 204
+    return res.end()
+  }
   const keep = !url.searchParams.has("once")
   res.setHeader("Content-Type", "application/octet-stream")
   res.setHeader("Cache-Control", "no-store")
 
+  if (again) res.write(frame("", Buffer.from(list)))
   let gone = false
   const free = new Set()
   const wake = () => {

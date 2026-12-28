@@ -18,6 +18,8 @@ const CAST_PER_TITLE = 12
 
 // ---- Artwork: from the PC into the app's memory, all at once ----
 
+const artworkPaths = (urls: string[]) => urls.filter((url) => url.startsWith(IMG_URL)).map((url) => url.slice(IMG_URL.length))
+
 const waiting = new Map<number, { settled: (count: number) => void; ended: () => void }>()
 let lastId = 0
 
@@ -42,8 +44,7 @@ export function loadArtwork(urls: string[], onSettled?: (count: number) => void,
         resolve(true)
       },
     })
-    const paths = urls.filter((url) => url.startsWith(IMG_URL)).map((url) => url.slice(IMG_URL.length))
-    if (window.VicioTV.loadArtwork(id, JSON.stringify(paths), keep)) return
+    if (window.VicioTV.loadArtwork(id, JSON.stringify(artworkPaths(urls)), keep)) return
     waiting.delete(id)
     resolve(false)
   })
@@ -84,6 +85,15 @@ async function loadImages(urls: string[], onSettled: (count: number) => void): P
 
 // ---- The library ----
 
+/**
+ * Leaves the PC the list: the next time, the app asks for "the same as last time" the
+ * moment it starts, seconds before this page exists (Artwork.kt).
+ */
+function rememberArtwork(urls: string[]) {
+  if (!window.VicioTV?.loadArtwork) return
+  fetch("/api/artwork?remember", { method: "POST", body: JSON.stringify(artworkPaths(urls)) }).catch(() => {})
+}
+
 /** The artwork of a title's own page, but for its cast (TvDetail). */
 function pageImages(movie: Movie): (string | null)[] {
   return [
@@ -102,9 +112,10 @@ export async function preloadTvLibrary(
   onProgress: (done: number) => void
 ): Promise<void> {
   const titles = [...new Map(movies.map((movie) => [`${movie.type}-${movie.tmdbId}`, movie])).values()].slice(0, MAX_TITLES)
+  // The home's first: it is being built meanwhile.
   const artwork = some([
-    ...heroes.map((hero) => backdropUrl(hero.backdropPath, TV_BACKDROP)),
     ...titles.map((movie) => posterUrl(movie.posterPath, "w342")),
+    ...heroes.map((hero) => backdropUrl(hero.backdropPath, TV_BACKDROP)),
     ...titles.flatMap(pageImages),
   ])
   const known = titles.filter((movie) => movie.tmdbId > 0)
@@ -132,6 +143,7 @@ export async function preloadTvLibrary(
     details.then((casts) => {
       const photos = some(casts.flat().map((actor) => actor.profile_path && castPhoto(actor.profile_path)))
       photoCount = photos.length
+      rememberArtwork([...artwork, ...photos])
       return loadImages(photos, (count) => {
         photosIn = count
         step()

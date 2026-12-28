@@ -54,7 +54,6 @@ class MainActivity : ComponentActivity() {
     private lateinit var videoLayer: FrameLayout
     private lateinit var nativePlayer: NativePlayer
     private val artwork = Artwork()
-    private val capabilitiesJson by lazy { NativePlayer.capabilities(this).toString() }
     private var fullscreenView: View? = null
     private var fullscreenCallback: WebChromeClient.CustomViewCallback? = null
 
@@ -71,6 +70,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         launchPath = launchPathOf(intent)
         servers = ServerFinder(this)
+        // Loading the WebView's code, and most of the library's artwork, need nothing from
+        // the screen: both start now, on their own threads.
+        Thread({ runCatching { WebView.getWebViewClassLoader() } }, "webview").start()
+        servers.last()?.let(artwork::begin)
 
         // The VICIO "V", on the app's background around it: exactly what the launcher
         // shows while it opens the app, and the first frame of the opening, so neither
@@ -259,6 +262,7 @@ class MainActivity : ComponentActivity() {
         opening = null
         splash.visibility = View.GONE
         root.removeView(view)
+        NativePlayer.warmUp(this)
         if (::webView.isInitialized) webView.evaluateJavascript("window.__vicioOpened&&window.__vicioOpened()", null)
     }
 
@@ -473,7 +477,7 @@ class MainActivity : ComponentActivity() {
 
         /** The device's decoders, as JSON (see NativePlayer.capabilities). */
         @JavascriptInterface
-        fun nativeCapabilities(): String = capabilitiesJson
+        fun nativeCapabilities(): String = NativePlayer.capabilities(this@MainActivity).toString()
 
         /** [subtitleIndex] < 0: no subtitles. [subtitleTrackId]: its Matroska track number. */
         @JavascriptInterface

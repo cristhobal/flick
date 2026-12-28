@@ -7,7 +7,9 @@ import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.os.Build
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
+import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import android.view.Gravity
@@ -485,12 +487,8 @@ class NativePlayer(
             "audio/ac3", "audio/eac3", "audio/eac3-joc", "audio/vnd.dts", "audio/vnd.dts.hd", "audio/true-hd", "audio/alac",
         )
 
-        /**
-         * What this device can really decode — decoders, hardware or not, sizes,
-         * frame rates and 10-bit support — so the page can decide, per file,
-         * whether the original plays here or has to be converted by the server.
-         */
-        fun capabilities(context: Context): JSONObject {
+        /** The box's video decoders and what else doesn't change: ~230 ms to find out. */
+        private val fixedCapabilities by lazy {
             val codecs = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { !it.isEncoder }
             val video = JSONObject()
             for (mime in VIDEO_MIMES) {
@@ -521,6 +519,37 @@ class NativePlayer(
             if (FfmpegLibrary.isAvailable()) {
                 for (mime in AUDIO_MIMES) if (FfmpegLibrary.supportsFormat(mime)) ffmpegAudio.put(mime)
             }
+            Triple(video, platformAudio, ffmpegAudio)
+        }
+
+        /**
+         * Gets ready what the first film would wait for, behind everything else: those, and
+         * the player's own code (loading it took the box 0.7 s more than for the next film).
+         */
+        fun warmUp(context: Context) {
+            val app = context.applicationContext
+            val thread = HandlerThread("player-warm-up", Process.THREAD_PRIORITY_BACKGROUND).apply { start() }
+            Handler(thread.looper).post {
+                runCatching {
+                    fixedCapabilities
+                    ExoPlayer.Builder(app, DefaultRenderersFactory(app).setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON))
+                        .setLooper(thread.looper)
+                        .setMediaSourceFactory(DefaultMediaSourceFactory(SkipUnusedDataSource.Factory(DefaultDataSource.Factory(app))))
+                        .build()
+                        .release()
+                }.onFailure { Log.w(TAG, "warm-up: ${it.message}") }
+                thread.quitSafely()
+            }
+        }
+
+        /**
+         * What this device can really decode — decoders, hardware or not, sizes,
+         * frame rates and 10-bit support — so the page can decide, per file,
+         * whether the original plays here or has to be converted by the server.
+         */
+        fun capabilities(context: Context): JSONObject {
+            val (video, platformAudio, ffmpegAudio) = fixedCapabilities
+            // What the TV takes over HDMI does: it may have been off until now.
             @Suppress("DEPRECATION")
             val hdmi = AudioCapabilities.getCapabilities(context)
             val passthrough = JSONArray()

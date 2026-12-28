@@ -27,6 +27,9 @@ class ServerFinder(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
     private val pool = Executors.newFixedThreadPool(64)
 
+    /** The PC the last time, whether or not it's there now. */
+    fun last(): String? = prefs.getString(KEY_SERVER, null)
+
     fun findSaved(done: (String?) -> Unit) {
         pool.execute {
             val saved = prefs.getString(KEY_SERVER, null)

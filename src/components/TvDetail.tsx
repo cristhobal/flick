@@ -16,8 +16,10 @@ import { castPhoto } from "@/lib/tv-preload"
 import type { TMDbCast } from "@/lib/tmdb"
 import { useI18n } from "@/i18n/I18nProvider"
 import { displayLanguage, translateGenres } from "@/i18n/translations"
-import { focusElement } from "@/lib/tv"
+import { focusElement, whenResting } from "@/lib/tv"
+import { readVideoAhead } from "@/lib/video-ahead"
 import { useWatchState } from "@/lib/use-watch-state"
+import "@/styles/tv-scrims.css"
 
 export interface TvDetailProps {
   movie: Movie
@@ -122,15 +124,25 @@ export default function TvDetail({
     if (firstRef.current) focusElement(firstRef.current)
   }, [movie.id])
 
-  // What's below the first view is built right after it: opening a title shows the
-  // title at once instead of waiting for its episodes, cast and related ones too.
-  const [below, setBelow] = useState(false)
+  // What's below the first view is built right after it, a section at a time: opening a
+  // title shows the title at once instead of waiting for its episodes, cast and related
+  // ones too, and none of them holds the remote up for long.
+  const [below, setBelow] = useState(0)
   useEffect(() => {
+    if (below >= 3) return
+    const next = () => startTransition(() => setBelow(below + 1))
+    if (below > 0) return whenResting(next, 0)
     let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => startTransition(() => setBelow(true)))
+      frame = requestAnimationFrame(next)
     })
     return () => cancelAnimationFrame(frame)
-  }, [])
+  }, [below])
+
+  // Pressing Play finds the film already looked up, and its disk awake.
+  const playUrl = canPlay ? playMovie.trailerUrl : undefined
+  useEffect(() => {
+    if (playUrl) return whenResting(() => readVideoAhead(playUrl))
+  }, [playUrl])
 
   const toEpisodes = () => {
     const first = episodesRef.current?.querySelector<HTMLElement>(".tv-episode, [data-tv-season]")
@@ -146,9 +158,7 @@ export default function TvDetail({
         )}
         {/* Its left edge melts into the page: the page's colour over it, not a mask on it
             (the same picture; a mask is one more full-screen pass on every frame). */}
-        <div className="absolute top-0 right-0 h-full w-[78%] bg-[linear-gradient(90deg,var(--color-black)_0%,transparent_30%)]" />
-        <div className="absolute inset-0 bg-[linear-gradient(90deg,var(--background)_0%,var(--background)_20%,color-mix(in_oklab,var(--background)_88%,transparent)_36%,color-mix(in_oklab,var(--background)_30%,transparent)_62%,color-mix(in_oklab,var(--background)_0%,transparent)_85%)]" />
-        <div className="absolute inset-0 bg-[linear-gradient(0deg,var(--background)_0%,color-mix(in_oklab,var(--background)_70%,transparent)_22%,color-mix(in_oklab,var(--background)_0%,transparent)_50%)]" />
+        <div className="tv-scrim-detail absolute inset-0" />
 
         {/* Nothing shrinks: a two-line title takes the free space above instead of being cut. */}
         <div className="tv-billboard-in absolute inset-y-0 left-0 flex w-[42rem] flex-col justify-end *:shrink-0 pt-[3rem] pb-[3.4rem] pl-[3.4rem]">
@@ -226,7 +236,7 @@ export default function TvDetail({
 
       {/* ── Below, one section per screen stop (tv.ts lines each one up at the top) ── */}
       <div className="flex flex-col pb-[45vh] pl-[3.4rem]">
-        {below && hasEpisodes && (
+        {below > 0 && hasEpisodes && (
           <section ref={episodesRef} data-tv-section className="tv-detail-section">
             <h2 className="tv-section-title">{t("details.episodes")}</h2>
             {seasons.length > 1 && (
@@ -262,7 +272,7 @@ export default function TvDetail({
           </section>
         )}
 
-        {below && cast.length > 0 && (
+        {below > 1 && cast.length > 0 && (
           <section data-tv-section className="tv-detail-section">
             <h2 className="tv-section-title">{t("details.cast")}</h2>
             <div data-tv-row className="hide-scrollbar -mx-3 -my-3 flex gap-7 overflow-x-auto px-3 py-3 pr-10">
@@ -273,7 +283,7 @@ export default function TvDetail({
           </section>
         )}
 
-        {below && related.length > 0 && (
+        {below > 2 && related.length > 0 && (
           <section data-tv-section className="tv-detail-section">
             <h2 className="tv-section-title">{relatedTitle}</h2>
             <div data-tv-row data-tv-halo-host className="hide-scrollbar relative flex gap-5 overflow-x-auto pr-10">

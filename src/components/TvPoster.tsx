@@ -16,6 +16,7 @@ import { useI18n } from "@/i18n/I18nProvider"
 import { getGenreGradient, posterUrl, type Movie } from "@/lib/data"
 import { useWatchState } from "@/lib/use-watch-state"
 import { episodeRefOf } from "@/lib/watch-progress"
+import "@/styles/tv-scrims.css"
 
 /** Cards past this one start off the screen: no entrance for nobody to see. */
 const ENTRANCE_CARDS = 12
@@ -25,10 +26,6 @@ const SHORT_TITLE = 12
 const SHORT_LENGTH = 8
 
 const dot = <span className="shrink-0 text-[rgba(255,255,255,0.4)]">•</span>
-const scrim = {
-  backgroundImage:
-    "linear-gradient(to top, rgba(0,0,0,1) 0%, rgba(0,0,0,0.97) 12%, rgba(0,0,0,0.88) 24%, rgba(0,0,0,0.74) 36%, rgba(0,0,0,0.56) 48%, rgba(0,0,0,0.38) 60%, rgba(0,0,0,0.22) 72%, rgba(0,0,0,0.1) 84%, rgba(0,0,0,0) 100%)",
-}
 
 interface TvPosterProps {
   movie: Movie
@@ -37,9 +34,11 @@ interface TvPosterProps {
   index?: number
   /** "Continue Watching" progress, 0-1 (MovieCard's progressRatio). */
   progressRatio?: number
+  /** Without its entrance: built where nobody can see it (the home, under the opening). */
+  still?: boolean
 }
 
-function TvPoster({ movie, onPlay, onDetails, index = 0, progressRatio: given }: TvPosterProps) {
+function TvPoster({ movie, onPlay, onDetails, index = 0, progressRatio: given, still = false }: TvPosterProps) {
   const { t } = useI18n()
   const ref = useRef<HTMLDivElement>(null)
   const [preview, setPreview] = useState<HTMLDivElement | null>(null)
@@ -75,6 +74,7 @@ function TvPoster({ movie, onPlay, onDetails, index = 0, progressRatio: given }:
           ? `${episodeCount} ${t("common.episodes")}`
           : ""
   const src = posterUrl(movie.posterPath, "w342")
+  const entrance = !still && index < ENTRANCE_CARDS
 
   return (
     <>
@@ -82,8 +82,8 @@ function TvPoster({ movie, onPlay, onDetails, index = 0, progressRatio: given }:
         ref={ref}
         data-tv-longpress
         tabIndex={-1}
-        className={`tv-poster relative aspect-[2/3] w-full cursor-pointer bg-neutral-900 shadow-md${index < ENTRANCE_CARDS ? " tv-poster-in" : ""}`}
-        style={index < ENTRANCE_CARDS ? { animationDelay: `${index * 50}ms` } : undefined}
+        className={`tv-poster relative aspect-[2/3] w-full cursor-pointer bg-neutral-900 shadow-md${entrance ? " tv-poster-in" : ""}`}
+        style={entrance ? { animationDelay: `${index * 50}ms` } : undefined}
         onClick={() => onDetails?.(movie)}
       >
         {src ? (
@@ -105,7 +105,7 @@ function TvPoster({ movie, onPlay, onDetails, index = 0, progressRatio: given }:
             {t("common.resume")}
           </span>
         )}
-        <div className="absolute right-0 bottom-0 left-0 flex h-4/5 flex-col justify-end px-2.5 pb-2" style={scrim}>
+        <div className="tv-scrim-poster absolute right-0 bottom-0 left-0 flex h-4/5 flex-col justify-end px-2.5 pb-2">
           {episode != null && (
             <p className="text-[10px] whitespace-nowrap font-semibold tracking-wide text-[rgba(255,255,255,0.65)] uppercase">
               {season ? `T${season} · E${episode}` : `E${episode}`}

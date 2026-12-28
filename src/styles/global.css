@@ -1154,6 +1154,24 @@ html[data-tv] .text-\[11px\] { font-size: 13px; }
 .tv-home-layer.tv-away {
   content-visibility: hidden;
 }
+/* The app's opening covers the whole page (vicio-intro.js): what would play under it is
+   already at its end, and it stays so when the opening goes. */
+[data-tv-covered] *,
+[data-tv-covered] ::before,
+[data-tv-covered] ::after {
+  animation-duration: 1ms !important;
+  animation-delay: 0s !important;
+  animation-iteration-count: 1 !important;
+}
+/* A row far from the viewer (TvHome): built, but neither laid out nor drawn. It keeps the
+   height it had — or, before it had one, a row's: were it another, the page would move
+   when it's shown. `auto` has to be there from before, to know the height it had. */
+.tv-shelf {
+  contain-intrinsic-size: auto 20.68rem;
+}
+.tv-shelf[data-tv-far] {
+  content-visibility: hidden;
+}
 /* No ring on the rail and billboard buttons: they fill white when focused. */
 html[data-tv] .tv-billboard-in button:focus-visible,
 html[data-tv] [data-tv-fill]:focus-visible {
