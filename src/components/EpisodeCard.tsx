@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, useRef, useEffect, useCallback, useLayoutEffect } from "react"
-import { createPortal } from "react-dom"
+import HoverPreview from "@/components/HoverPreview"
 import { isTV } from "@/lib/tv"
 import { aimedAt } from "@/lib/video-ahead"
 import { Button } from "@/components/ui/button"
@@ -306,114 +306,113 @@ export default function EpisodeCard({
         </div>
       </div>
 
-      {showExpanded && createPortal(
-        <article
-          ref={previewRef}
-          className="pointer-events-none fixed z-[9999] w-[min(360px,calc(100vw-24px))] overflow-hidden rounded-2xl border border-white/10 bg-neutral-950 shadow-[0_24px_80px_rgba(0,0,0,0.75)] animate-scale-in"
-          style={{ left: pos.left, ...(expandUpward ? { bottom: pos.top } : { top: pos.top }) }}
-        >
-          <div className="relative aspect-[16/9] w-full overflow-hidden bg-neutral-900">
-            {bgSrc ? (
-              <img src={bgSrc} alt="" className="h-full w-full object-cover" />
-            ) : (
-              <div className={`h-full w-full bg-gradient-to-br ${getGenreGradient(movie.genre)}`} />
+      <HoverPreview
+        open={showExpanded}
+        card={cardRef}
+        ref={previewRef}
+        className="rounded-2xl border border-white/10 bg-neutral-950 shadow-[0_24px_80px_rgba(0,0,0,0.75)]"
+        style={{ left: pos.left, ...(expandUpward ? { bottom: pos.top } : { top: pos.top }) }}
+      >
+        <div className="relative aspect-[16/9] w-full overflow-hidden bg-neutral-900">
+          {bgSrc ? (
+            <img src={bgSrc} alt="" className="h-full w-full object-cover" />
+          ) : (
+            <div className={`h-full w-full bg-gradient-to-br ${getGenreGradient(movie.genre)}`} />
+          )}
+          <div className="absolute inset-0 bg-gradient-to-t from-neutral-950 via-black/20 to-black/10" />
+
+          <div className="absolute top-3 right-3 flex items-center gap-2">
+            {episode.quality && (
+              <span className="rounded-md border border-white/10 bg-black/55 px-2 py-1 text-[9px] font-semibold uppercase tracking-wider text-white backdrop-blur-md">
+                {episode.quality}
+              </span>
             )}
-            <div className="absolute inset-0 bg-gradient-to-t from-neutral-950 via-black/20 to-black/10" />
-
-            <div className="absolute top-3 right-3 flex items-center gap-2">
-              {episode.quality && (
-                <span className="rounded-md border border-white/10 bg-black/55 px-2 py-1 text-[9px] font-semibold uppercase tracking-wider text-white backdrop-blur-md">
-                  {episode.quality}
-                </span>
-              )}
-            </div>
-
-            <div
-              className="pointer-events-auto absolute right-4 bottom-4 left-4"
-              onMouseEnter={handlePreviewInteractiveEnter}
-              onMouseLeave={handlePreviewInteractiveLeave}
-            >
-              <h3 className="line-clamp-2 text-lg font-semibold leading-tight text-white drop-shadow-lg">
-                {episodeLabel}
-              </h3>
-              <div className="mt-2 flex items-center gap-2 text-[11px] text-neutral-300">
-                <span>{episode.seriesTitle || movie.title}</span>
-                <span className="size-1 rounded-full bg-neutral-500" />
-                <span>{duration}</span>
-              </div>
-            </div>
           </div>
 
           <div
-            className="pointer-events-auto p-4"
+            className="pointer-events-auto absolute right-4 bottom-4 left-4"
             onMouseEnter={handlePreviewInteractiveEnter}
             onMouseLeave={handlePreviewInteractiveLeave}
           >
-            <div className="flex items-center gap-2">
-              {canPlay && (
-                <Button
-                  size="sm"
-                  className="h-9 flex-1 rounded-lg bg-white text-xs font-semibold text-black hover:bg-neutral-200"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    onPlay?.(episode)
-                  }}
-                >
-                  <Play className="size-4 fill-black" />
-                  {watchState.inProgress ? t("common.resume") : t("common.play")}
-                </Button>
-              )}
-            </div>
-
-            <div className="mt-4 flex flex-wrap items-center gap-2 text-[10px] text-neutral-400">
-              {hasRating && (
-                <span className="flex items-center gap-1 rounded border border-white/10 bg-white/[0.04] px-2 py-1 font-medium text-amber-400">
-                  <Star className="size-3 fill-amber-400 text-amber-400" />
-                  {episode.rating}
-                </span>
-              )}
-              <span className="rounded border border-white/10 px-2 py-1">
-                {duration}
-              </span>
-              {episode.seasonNumber && (
-                <span className="rounded border border-white/10 px-2 py-1">
-                  S{episode.seasonNumber}
-                </span>
-              )}
-              {episode.episodeNumber && (
-                <span className="rounded border border-white/10 px-2 py-1">
-                  E{episode.episodeNumber}
-                </span>
-              )}
-              {episode.contentRating && (
-                <span className="rounded border border-white/10 bg-white/[0.04] px-2 py-1 font-medium text-neutral-200">
-                  {episode.contentRating}
-                </span>
-              )}
-            </div>
-
-            {synopsis && (
-              <div className="pt-3">
-                <p className="text-xs leading-relaxed text-neutral-400">
-                  {synopsis}
-                </p>
-              </div>
-            )}
-
-            <div className="flex flex-wrap gap-1.5 pt-3">
-              {movie.genre.split(",").map((genre) => genre.trim()).filter(Boolean).slice(0, 4).map((genre) => (
-                <span
-                  key={genre}
-                  className="rounded-full bg-white/[0.05] px-2.5 py-1 text-[10px] text-neutral-400 ring-1 ring-inset ring-white/5"
-                >
-                  {translateGenre(genre, lang)}
-                </span>
-              ))}
+            <h3 className="line-clamp-2 text-lg font-semibold leading-tight text-white drop-shadow-lg">
+              {episodeLabel}
+            </h3>
+            <div className="mt-2 flex items-center gap-2 text-[11px] text-neutral-300">
+              <span>{episode.seriesTitle || movie.title}</span>
+              <span className="size-1 rounded-full bg-neutral-500" />
+              <span>{duration}</span>
             </div>
           </div>
-        </article>,
-        document.body
-      )}
+        </div>
+
+        <div
+          className="pointer-events-auto p-4"
+          onMouseEnter={handlePreviewInteractiveEnter}
+          onMouseLeave={handlePreviewInteractiveLeave}
+        >
+          <div className="flex items-center gap-2">
+            {canPlay && (
+              <Button
+                size="sm"
+                className="h-9 flex-1 rounded-lg bg-white text-xs font-semibold text-black hover:bg-neutral-200"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onPlay?.(episode)
+                }}
+              >
+                <Play className="size-4 fill-black" />
+                {watchState.inProgress ? t("common.resume") : t("common.play")}
+              </Button>
+            )}
+          </div>
+
+          <div className="mt-4 flex flex-wrap items-center gap-2 text-[10px] text-neutral-400">
+            {hasRating && (
+              <span className="flex items-center gap-1 rounded border border-white/10 bg-white/[0.04] px-2 py-1 font-medium text-amber-400">
+                <Star className="size-3 fill-amber-400 text-amber-400" />
+                {episode.rating}
+              </span>
+            )}
+            <span className="rounded border border-white/10 px-2 py-1">
+              {duration}
+            </span>
+            {episode.seasonNumber && (
+              <span className="rounded border border-white/10 px-2 py-1">
+                S{episode.seasonNumber}
+              </span>
+            )}
+            {episode.episodeNumber && (
+              <span className="rounded border border-white/10 px-2 py-1">
+                E{episode.episodeNumber}
+              </span>
+            )}
+            {episode.contentRating && (
+              <span className="rounded border border-white/10 bg-white/[0.04] px-2 py-1 font-medium text-neutral-200">
+                {episode.contentRating}
+              </span>
+            )}
+          </div>
+
+          {synopsis && (
+            <div className="pt-3">
+              <p className="text-xs leading-relaxed text-neutral-400">
+                {synopsis}
+              </p>
+            </div>
+          )}
+
+          <div className="flex flex-wrap gap-1.5 pt-3">
+            {movie.genre.split(",").map((genre) => genre.trim()).filter(Boolean).slice(0, 4).map((genre) => (
+              <span
+                key={genre}
+                className="rounded-full bg-white/[0.05] px-2.5 py-1 text-[10px] text-neutral-400 ring-1 ring-inset ring-white/5"
+              >
+                {translateGenre(genre, lang)}
+              </span>
+            ))}
+          </div>
+        </div>
+      </HoverPreview>
     </>
   )
 }

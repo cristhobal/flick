@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, useRef, useEffect, useCallback, useLayoutEffect } from "react"
-import { createPortal } from "react-dom"
+import HoverPreview from "@/components/HoverPreview"
 import { isTV } from "@/lib/tv"
 import { Star, Calendar, MapPin, VenusAndMars, Film } from "lucide-react"
 import type { TMDbCast, TMDbPerson } from "@/lib/tmdb"
@@ -235,104 +235,103 @@ export default function CastCard({ actor, index = 0, onActorClick }: CastCardPro
         <p className="truncate text-[10px] text-neutral-500">{actor.character}</p>
       </div>
 
-      {showExpanded && createPortal(
-        <article
-          ref={previewRef}
-          className="pointer-events-none fixed z-[9999] w-[min(360px,calc(100vw-24px))] overflow-hidden rounded-2xl border border-white/10 bg-neutral-950 shadow-[0_24px_80px_rgba(0,0,0,0.75)] animate-scale-in"
-          style={{ left: pos.left, ...(expandUpward ? { bottom: pos.top } : { top: pos.top }) }}
-        >
-          <div className="relative aspect-[16/9] w-full overflow-hidden bg-gradient-to-br from-neutral-800 via-neutral-900 to-neutral-950">
-            {profileSrc && (
-              <img
-                src={profileSrc}
-                alt=""
-                className="h-full w-full object-cover opacity-40 transition-transform duration-700 hover:scale-105"
-              />
-            )}
-            <div className="absolute inset-0 bg-gradient-to-t from-neutral-950 via-black/20 to-black/10" />
-
-            <div
-              className="pointer-events-auto absolute right-4 bottom-4 left-4"
-              onMouseEnter={handlePreviewInteractiveEnter}
-              onMouseLeave={handlePreviewInteractiveLeave}
-            >
-              <h3 className="line-clamp-2 text-lg font-semibold leading-tight text-white drop-shadow-lg">
-                {actor.name}
-              </h3>
-              <div className="mt-2 flex items-center gap-2 text-[11px] text-neutral-300">
-                <span>{actor.character}</span>
-                {person?.known_for_department && (
-                  <>
-                    <span className="size-1 rounded-full bg-neutral-500" />
-                    <span className="flex items-center gap-1">
-                      <Film className="size-3" />
-                      {person.known_for_department}
-                    </span>
-                  </>
-                )}
-              </div>
-            </div>
-          </div>
+      <HoverPreview
+        open={showExpanded}
+        card={cardRef}
+        ref={previewRef}
+        className="rounded-2xl border border-white/10 bg-neutral-950 shadow-[0_24px_80px_rgba(0,0,0,0.75)]"
+        style={{ left: pos.left, ...(expandUpward ? { bottom: pos.top } : { top: pos.top }) }}
+      >
+        <div className="relative aspect-[16/9] w-full overflow-hidden bg-gradient-to-br from-neutral-800 via-neutral-900 to-neutral-950">
+          {profileSrc && (
+            <img
+              src={profileSrc}
+              alt=""
+              className="h-full w-full object-cover opacity-40 transition-transform duration-700 hover:scale-105"
+            />
+          )}
+          <div className="absolute inset-0 bg-gradient-to-t from-neutral-950 via-black/20 to-black/10" />
 
           <div
-            className="pointer-events-auto p-4"
+            className="pointer-events-auto absolute right-4 bottom-4 left-4"
             onMouseEnter={handlePreviewInteractiveEnter}
             onMouseLeave={handlePreviewInteractiveLeave}
           >
-            {!person ? (
-              <div className="flex items-center justify-center py-6">
-                <div className="size-6 animate-spin rounded-full border-2 border-neutral-600 border-t-white" />
-              </div>
-            ) : (
-              <>
-                <div className="flex flex-wrap gap-3 text-[11px] text-neutral-400">
-                  {person.birthday && (
-                    <span className="flex items-center gap-1.5 rounded border border-white/10 bg-white/[0.04] px-2.5 py-1.5">
-                      <Calendar className="size-3" />
-                      {person.birthday.split("-").reverse().join("-")}
-                    </span>
-                  )}
-                  {person.place_of_birth && (
-                    <span className="flex items-center gap-1.5 rounded border border-white/10 bg-white/[0.04] px-2.5 py-1.5">
-                      <MapPin className="size-3" />
-                      {person.place_of_birth}
-                    </span>
-                  )}
-                  {genderLabel && (
-                    <span className="flex items-center gap-1.5 rounded border border-white/10 bg-white/[0.04] px-2.5 py-1.5">
-                      <VenusAndMars className="size-3" />
-                      {genderLabel}
-                    </span>
-                  )}
-                </div>
-
-                {kebabName && (
-                  <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                    <span className="rounded-full bg-white/[0.05] px-2.5 py-1 text-[10px] text-neutral-400 ring-1 ring-inset ring-white/5">
-                      {t("common.alsoKnownAs")}: {kebabName}
-                    </span>
-                  </div>
-                )}
-
-                {person.biography && (
-                  <div className="mt-3">
-                    <p className="line-clamp-4 text-xs leading-relaxed text-neutral-400">
-                      {person.biography}
-                    </p>
-                  </div>
-                )}
-
-                {!person.biography && !person.birthday && !person.place_of_birth && !genderLabel && (
-                  <p className="py-2 text-xs text-neutral-500">
-                    {t("common.noInfo")}
-                  </p>
-                )}
-              </>
-            )}
+            <h3 className="line-clamp-2 text-lg font-semibold leading-tight text-white drop-shadow-lg">
+              {actor.name}
+            </h3>
+            <div className="mt-2 flex items-center gap-2 text-[11px] text-neutral-300">
+              <span>{actor.character}</span>
+              {person?.known_for_department && (
+                <>
+                  <span className="size-1 rounded-full bg-neutral-500" />
+                  <span className="flex items-center gap-1">
+                    <Film className="size-3" />
+                    {person.known_for_department}
+                  </span>
+                </>
+              )}
+            </div>
           </div>
-        </article>,
-        document.body
-      )}
+        </div>
+
+        <div
+          className="pointer-events-auto p-4"
+          onMouseEnter={handlePreviewInteractiveEnter}
+          onMouseLeave={handlePreviewInteractiveLeave}
+        >
+          {!person ? (
+            <div className="flex items-center justify-center py-6">
+              <div className="size-6 animate-spin rounded-full border-2 border-neutral-600 border-t-white" />
+            </div>
+          ) : (
+            <>
+              <div className="flex flex-wrap gap-3 text-[11px] text-neutral-400">
+                {person.birthday && (
+                  <span className="flex items-center gap-1.5 rounded border border-white/10 bg-white/[0.04] px-2.5 py-1.5">
+                    <Calendar className="size-3" />
+                    {person.birthday.split("-").reverse().join("-")}
+                  </span>
+                )}
+                {person.place_of_birth && (
+                  <span className="flex items-center gap-1.5 rounded border border-white/10 bg-white/[0.04] px-2.5 py-1.5">
+                    <MapPin className="size-3" />
+                    {person.place_of_birth}
+                  </span>
+                )}
+                {genderLabel && (
+                  <span className="flex items-center gap-1.5 rounded border border-white/10 bg-white/[0.04] px-2.5 py-1.5">
+                    <VenusAndMars className="size-3" />
+                    {genderLabel}
+                  </span>
+                )}
+              </div>
+
+              {kebabName && (
+                <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                  <span className="rounded-full bg-white/[0.05] px-2.5 py-1 text-[10px] text-neutral-400 ring-1 ring-inset ring-white/5">
+                    {t("common.alsoKnownAs")}: {kebabName}
+                  </span>
+                </div>
+              )}
+
+              {person.biography && (
+                <div className="mt-3">
+                  <p className="line-clamp-4 text-xs leading-relaxed text-neutral-400">
+                    {person.biography}
+                  </p>
+                </div>
+              )}
+
+              {!person.biography && !person.birthday && !person.place_of_birth && !genderLabel && (
+                <p className="py-2 text-xs text-neutral-500">
+                  {t("common.noInfo")}
+                </p>
+              )}
+            </>
+          )}
+        </div>
+      </HoverPreview>
     </>
   )
 }
