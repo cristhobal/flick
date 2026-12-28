@@ -172,6 +172,11 @@ function remember<T>(key: string, ask: () => Promise<T>, good: (value: T) => boo
   return entry.answer
 }
 
+/** The same request again gets the same answer: what a title's page asks was asked on aiming at it. */
+function askOnce<T>(endpoint: string): Promise<T> {
+  return remember(`GET ${endpoint}`, () => apiFetch<T>(endpoint), () => true)
+}
+
 function locale(lang: Lang) { return TMDB_LOCALES[lang] }
 function videoLanguages(lang: Lang) {
   return encodeURIComponent(videoLanguagesOf(locale(lang)))
@@ -338,6 +343,32 @@ export async function primeCreativeCredits(titles: { id: number; type: "movie" |
   }
 }
 
+/** By language: what Vercel's network keeps of the titles the home page shows. */
+const titleAnswers = new Map<Lang, Promise<void>>()
+
+/** VICIO WEB: the same for the titles of its home page, already put together (api/home.js). */
+export function loadTitleAnswers(lang: Lang): Promise<void> {
+  let loading = titleAnswers.get(lang)
+  if (loading) return loading
+  loading = (async () => {
+    const response = await fetch(`/api/home?language=${locale(lang)}&part=titles`)
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    const { titles } = (await response.json()) as { titles?: Record<string, TMDbTitle> }
+    for (const [title, answer] of Object.entries(titles ?? {})) {
+      const [type, id] = title.split("/")
+      const key = creditsKey(Number(id), type, lang)
+      if (memory.has(key)) continue
+      const value = creativeCreditsOf(answer, lang)
+      memory.set(key, { answer: Promise.resolve(value), value })
+    }
+  })().catch(() => {
+    // Another host, or an error: each title asks for its own, and this is tried again.
+    titleAnswers.delete(lang)
+  })
+  titleAnswers.set(lang, loading)
+  return loading
+}
+
 /** The same, if it's already here (preloaded, or seen before). */
 export function recallCreativeCredits(id: number, type: "movie" | "tv", lang: Lang): TMDbCreativeCredits | null {
   return (memory.get(creditsKey(id, type, lang))?.value as TMDbCreativeCredits | undefined) ?? null
@@ -448,7 +479,7 @@ interface TMDbSeasonResponse {
 
 export async function fetchTvSeasonEpisodes(id: number, seasonNumber: number, lang: Lang = "en"): Promise<TMDbEpisode[]> {
   try {
-    const data = await apiFetch<TMDbSeasonResponse>(`/tv/${id}/season/${seasonNumber}?language=${locale(lang)}`)
+    const data = await askOnce<TMDbSeasonResponse>(`/tv/${id}/season/${seasonNumber}?language=${locale(lang)}`)
     return Array.isArray(data.episodes) ? data.episodes : []
   } catch {
     return []
@@ -497,12 +528,12 @@ export async function fetchTvEpisodeGroupSeasons(
   namesOnly = false
 ): Promise<TMDbEpisodeGroupSeason[]> {
   try {
-    const list = await apiFetch<TMDbEpisodeGroupsResponse>(`/tv/${id}/episode_groups`)
+    const list = await askOnce<TMDbEpisodeGroupsResponse>(`/tv/${id}/episode_groups`)
     for (const summary of seasonGroups(list.results, expectedEpisodes, currentSeasonCount)) {
       try {
         const endpoint = `/tv/episode_group/${summary.id}?language=${locale(lang)}`
         const outline = namesOnly ? (homeAnswers[`outline ${endpoint}`] as TMDbEpisodeGroupDetail | undefined) : undefined
-        const detail = outline ?? (await apiFetch<TMDbEpisodeGroupDetail>(endpoint))
+        const detail = outline ?? (await askOnce<TMDbEpisodeGroupDetail>(endpoint))
         const seasons = (detail.groups || [])
           .filter((group) => (group.episodes || []).length > 0)
           .sort((a, b) => a.order - b.order)
@@ -564,7 +595,7 @@ interface TMDbImagesResponse {
 
 export async function fetchImages(id: number, type: "movie" | "tv" = "movie"): Promise<string[]> {
   try {
-    const data = await apiFetch<TMDbImagesResponse>(`/${type}/${id}/images`)
+    const data = await askOnce<TMDbImagesResponse>(`/${type}/${id}/images`)
     const backdrops = (data.backdrops || [])
       .filter((b) => b.width >= 1280 && b.file_path)
       .sort((a, b) => b.vote_average - a.vote_average)

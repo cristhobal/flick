@@ -3,11 +3,16 @@
 // it and Vercel's network keeps it, so a visit gets it at once.
 //
 //   GET /api/home?language=es-MX  →  { language, answers: { "/movie/popular?language=…": …, … } }
+//   GET /api/home?language=es-MX&part=titles  →  { language, titles: { "movie/603": …, … } }
+//
+// The second one is for behind: the details, credits and trailers of those titles, so their
+// pages open complete (src/lib/library-ahead.ts).
 //
 // The keys are the very requests src/lib/tmdb.ts makes (loadHomeAnswers): the page works the
 // same with or without this, and asks TMDB itself for whatever is missing here. Each answer
 // is cut down to the fields the page reads.
 import { seasonGroups } from "../src/lib/season-groups.mjs"
+import { trimCredits } from "./title-details.mjs"
 
 const TMDB = "https://api.themoviedb.org/3"
 /** TMDB_LOCALES in src/i18n/translations.ts. */
@@ -64,9 +69,10 @@ export async function askTmdb(endpoint) {
   }
 }
 
-/** @returns {{ language, answers, missing: number }} Throws if TMDB doesn't even give the lists. */
+/** @returns {{ language, answers, titles, missing: number }} Throws if TMDB doesn't even give the lists. */
 export async function buildHomeAnswers(language, ask = askTmdb) {
   const answers = {}
+  const pages = {}
   let missing = 0
   const paths = lists(language)
   const lots = {}
@@ -99,10 +105,10 @@ export async function buildHomeAnswers(language, ask = askTmdb) {
 
   const videos = videoLanguages(language)
   const load = async ([title, { seasons, videos: withVideos }]) => {
-    const append = [seasons && "episode_groups", withVideos && "videos"].filter(Boolean)
-    const extra = append.length > 0 ? `&append_to_response=${append.join(",")}${withVideos ? `&include_video_language=${videos}` : ""}` : ""
-    const { episode_groups: groups, videos: trailers, ...detail } = await ask(`/${title}?language=${language}${extra}`)
+    const append = [seasons && "episode_groups", "credits", "videos"].filter(Boolean).join(",")
+    const { episode_groups: groups, videos: trailers, credits, ...detail } = await ask(`/${title}?language=${language}&append_to_response=${append}&include_video_language=${videos}`)
     answers[`/${title}?language=${language}`] = trimDetail(detail)
+    pages[title] = { ...trimDetail(detail), credits: trimCredits(credits), videos: trimVideos(trailers) }
     if (withVideos) answers[`/${title}/videos?language=${language}&include_video_language=${videos}`] = trimVideos(trailers)
     if (!seasons) return
     answers[`/${title}/episode_groups`] = { results: (groups?.results ?? []).map((group) => pick(group, ["id", "name", "type", "group_count", "episode_count"])) }
@@ -123,14 +129,16 @@ export async function buildHomeAnswers(language, ask = askTmdb) {
       while (queue.length > 0) await load(queue.shift()).catch(() => missing++)
     })
   )
-  return { language, answers, missing }
+  return { language, answers, titles: pages, missing }
 }
 
 /** language → { at, home: Promise }: one function serves many requests. */
 const built = new Map()
 
 export async function handleHome(req, res, build = buildHomeAnswers) {
-  const language = new URL(req.url, "http://home").searchParams.get("language")
+  const query = new URL(req.url, "http://home").searchParams
+  const language = query.get("language")
+  const part = query.get("part") === "titles" ? "titles" : "answers"
   if (req.method !== "GET" || !LOCALES.includes(language)) {
     res.statusCode = 400
     return res.end()
@@ -147,7 +155,7 @@ export async function handleHome(req, res, build = buildHomeAnswers) {
     // Vercel's network answers with the copy it has and renews it behind. An incomplete one, soon.
     res.setHeader("Vercel-CDN-Cache-Control", home.missing > 0 ? "max-age=60, stale-while-revalidate=600" : "max-age=3600, stale-while-revalidate=2592000")
     res.setHeader("Cache-Control", "public, max-age=300")
-    res.end(JSON.stringify({ language, answers: home.answers }))
+    res.end(JSON.stringify({ language, [part]: home[part] }))
   } catch (error) {
     console.error(error)
     res.statusCode = 502

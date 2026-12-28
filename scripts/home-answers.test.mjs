@@ -77,6 +77,19 @@ test("la página no pide nada más a TMDB para mostrar el inicio", async () => {
   }
   assert.deepEqual(direct, [])
 
+  // The second part: the page of any of those titles opens without asking for anything.
+  globalThis.fetch = async (url) => (direct.push(String(url)), new Response(JSON.stringify({ titles: home.titles })))
+  await tmdb.loadTitleAnswers(lang)
+  assert.deepEqual(direct.splice(0), ["/api/home?language=es-MX&part=titles"])
+  for (const title of Object.keys(home.titles)) {
+    const [type, id] = title.split("/")
+    const { detail, trailerUrl } = await tmdb.fetchCreativeCredits(Number(id), type, lang)
+    assert.equal(detail.runtime, 100)
+    assert.match(trailerUrl, /embed\/k\?/)
+  }
+  assert.deepEqual(direct, [])
+  globalThis.fetch = async (url) => (direct.push(String(url)), new Response(JSON.stringify(fakeTmdb(String(url).replace("https://api.themoviedb.org/3", "")))))
+
   // A title's page needs the episodes themselves: those do come from TMDB, with no
   // header that would make the browser ask for permission first.
   assert.equal((await tmdb.fetchTvEpisodeGroupSeasons(101, 24, 1, lang))[0].episodes[0].name, "largo")

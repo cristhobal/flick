@@ -20,8 +20,8 @@ interface ActorPageProps {
 export default function ActorPage({ actorId, onBack, onCreditClick }: ActorPageProps) {
   const { lang, t } = useI18n()
   const tv = useSyncExternalStore(noSubscribe, isTV, () => false)
-  // TV: loaded already, from the title's page (preloadActors): it opens complete.
-  const [known] = useState(() => (isTV() ? recallPerson(actorId, lang) : null))
+  // Loaded already, from the title's page (preloadActors, actorsAhead): it opens complete.
+  const [known] = useState(() => recallPerson(actorId, lang))
   const [person, setPerson] = useState<TMDbPerson | null>(known?.person ?? null)
   const [credits, setCredits] = useState<TMDbPersonCredit[]>(() => withPoster(known?.credits ?? []))
   const [loading, setLoading] = useState(!known)
