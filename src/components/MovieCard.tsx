@@ -14,6 +14,7 @@ import {
   isPlayableMovie,
   tmdbMediaType,
 } from "@/lib/data"
+import { aimAtTitle } from "@/lib/library-ahead"
 import { fetchDetailWithVideos } from "@/lib/tmdb"
 import { useScrollViewport } from "@/lib/scroll-container"
 import { useWatchState } from "@/lib/use-watch-state"
@@ -309,6 +310,7 @@ export default function MovieCard({
     if (showExpanded || showTimerRef.current) return
     showTimerRef.current = setTimeout(() => {
       showTimerRef.current = undefined
+      aimAtTitle(movie, lang)
       if (cardRef.current) {
         const rect = cardRef.current.getBoundingClientRect()
         const previewWidth = Math.min(360, window.innerWidth - 24)
@@ -411,8 +413,8 @@ export default function MovieCard({
   }
 
   const imgSrc = posterUrl(movie.posterPath, "w342")
-  // On the TV, the one its page shows: already loaded (tv-preload.ts).
-  const bgSrc = backdropUrl(movie.backdropPath, tvAnchor ? "w1280" : "w780")
+  // The one its page shows: already loaded (tv-preload.ts, library-ahead.ts).
+  const bgSrc = backdropUrl(movie.backdropPath, "w1280")
   const playableMovie = resolvedTrailerUrl
     ? { ...movie, trailerUrl: resolvedTrailerUrl }
     : movie
@@ -461,6 +463,7 @@ export default function MovieCard({
         <div
           ref={posterRef}
           data-tv-longpress
+          onPointerDown={() => !isTV() && aimAtTitle(movie, lang)}
           className="relative aspect-[2/3] w-full cursor-pointer overflow-hidden bg-neutral-900 shadow-md transition-shadow duration-300 ease-out group-hover/card:shadow-xl light:shadow-[0_2px_10px_-2px_rgba(0,0,0,0.25)] light:group-hover/card:shadow-[0_16px_36px_-8px_rgba(0,0,0,0.35)]"
           onClick={handleClick}
         >

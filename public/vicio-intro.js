@@ -180,14 +180,14 @@
     spread.style.transform = "scaleX(" + to + ")"
   }
   // While the app loads: always forward, slower and slower (never full by itself).
-  // The TV app tells how much it has loaded (__vicioProgress, src/lib/tv-preload.ts):
-  // the name fills with that; the time only starts it.
+  // The app tells how much it has loaded (__vicioProgress: src/lib/tv-preload.ts and
+  // library-ahead.ts): from then on the name fills with that; the time only starts it.
   var onTv = root.hasAttribute("data-tv")
   function advance() {
     var t = Date.now() - start - FILL_AT
     var to = FILL_CAP * (1 - Math.exp(-t / FILL_TAU))
-    if (onTv) {
-      var loaded = window.__vicioProgress
+    var loaded = window.__vicioProgress
+    if (onTv || typeof loaded === "number") {
       to = Math.min(to, 0.25)
       if (typeof loaded === "number") to = Math.max(to, FILL_CAP * loaded)
       to = Math.max(to, fill)

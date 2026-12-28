@@ -23,6 +23,7 @@ import { hasWebCatalog, openWebCatalog, whenStaying } from "@/lib/pc-link"
 import { reportVicioProgress, signalVicioReady, takeLaunchPath, whenResting } from "@/lib/tv"
 import { collectHomeImageUrls, collectTvHomeImageUrls, preloadImages, rowsInSight } from "@/lib/image-preload"
 import { loadArtwork, preloadTvLibrary } from "@/lib/tv-preload"
+import { holdLibraryAhead, libraryAhead } from "@/lib/library-ahead"
 
 const SearchPage = lazyWithReload(() => import("@/components/SearchPage"))
 const TvHome = lazyWithReload(() => import("@/components/TvHome"))
@@ -177,6 +178,8 @@ function buildViewAll(
 const PRELOAD_HOME_IMAGES = !import.meta.env.DEV
 /** …but not for longer than this: TMDB takes seconds over an image it hadn't at hand. */
 const ARTWORK_PATIENCE_MS = 1500
+/** The library changes in bursts (details coming in, files being copied). */
+const AHEAD_AFTER_MS = 400
 
 export default function HomePage() {
   const { lang, t } = useI18n()
@@ -686,6 +689,21 @@ export default function HomePage() {
     [categories, movieGenreCategories]
   )
 
+  // Web and phone: the titles as the home lays them out, for their pages to come before
+  // anyone opens one (library-ahead.ts).
+  const aheadTitles = useMemo(() => {
+    if (tv || !PRELOAD_HOME_IMAGES) return null
+    const continuing = { title: "", items: continueWatchingItems.map(({ movie }) => movie) }
+    const heroes = scoredHeroCandidates.map(({ item }) => item)
+    return {
+      inSight: [hero, ...rowsInSight([continuing, ...homeCategories]).flatMap((row) => row.items)].filter((movie): movie is Movie => Boolean(movie)),
+      soon: heroes,
+      // The series themselves too: an episode in "Continue watching" opens its series' page.
+      all: [...homeCategories.flatMap((row) => row.items), ...heroes, ...allMovies],
+      lang,
+    }
+  }, [tv, hero, continueWatchingItems, homeCategories, scoredHeroCandidates, allMovies, lang])
+
   useEffect(() => {
     if (!PRELOAD_HOME_IMAGES || loading || error || imagesReady) return
     const controller = new AbortController()
@@ -704,8 +722,9 @@ export default function HomePage() {
       return () => controller.abort()
     }
     const inSight = collectHomeImageUrls([hero], rowsInSight([continueRow, ...homeCategories]))
+    void MovieDetailPage.preload().catch(() => {})
     const artwork = Promise.race([
-      preloadImages(inSight, undefined, controller.signal),
+      Promise.all([preloadImages(inSight, undefined, controller.signal), aheadTitles && libraryAhead(aheadTitles, reportVicioProgress)]),
       new Promise((resolve) => window.setTimeout(resolve, ARTWORK_PATIENCE_MS)),
     ])
     Promise.all([artwork, whenStaying()])
@@ -713,14 +732,21 @@ export default function HomePage() {
       .then(() => {
         if (controller.signal.aborted) return
         setImagesReady(true)
-        // The rest of the page's, behind it: they are there by the time anyone scrolls.
-        const heroes = [tmdbHero, ...scoredHeroCandidates.map(({ item }) => item)]
-        void preloadImages(collectHomeImageUrls(heroes, homeCategories))
-        // And the player's code: got on the way to a film, it held its first picture back.
-        void PlayerPage.preload().catch(() => {})
+        // The code of the other screens, behind it. The player's, got on the way to a film,
+        // held its first picture back.
+        for (const screen of [PlayerPage, ActorPage, SearchPage, CategoryPage, LibraryPage]) void screen.preload().catch(() => {})
       })
     return () => controller.abort()
-  }, [loading, error, imagesReady, tmdbHero, scoredHeroCandidates, homeCategories, tv, hero, continueWatchingItems])
+  }, [loading, error, imagesReady, scoredHeroCandidates, homeCategories, tv, hero, continueWatchingItems, aheadTitles])
+
+  // Inside: the rest of the home's artwork and of the library, and whatever is added to
+  // it. Also when the page was opened on a title, with no opening to do it in.
+  useEffect(() => {
+    if (!aheadTitles || loading || error || !imagesReady) return
+    const timer = window.setTimeout(() => void libraryAhead(aheadTitles), AHEAD_AFTER_MS)
+    return () => window.clearTimeout(timer)
+  }, [aheadTitles, loading, error, imagesReady])
+  useEffect(() => holdLibraryAhead(view === "player"), [view])
 
   // The TV: the whole library — every title's details and artwork — and the code of
   // every screen, into memory while the opening is up. It ends when this has (TvHome).

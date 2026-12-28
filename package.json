@@ -19,7 +19,7 @@
     "test:player-e2e": "node scripts/player-e2e.mjs",
     "test:matroska-layout": "node --test scripts/matroska-layout.test.mjs",
     "test:player": "node --test scripts/stream-quality.test.mjs scripts/subtitle-style.test.mjs scripts/watched-files.test.mjs scripts/file-facts.test.mjs scripts/subtitle-text.test.mjs scripts/lean-matroska.test.mjs scripts/paced-read.test.mjs",
-    "test:vicio-web": "node --test scripts/home-answers.test.mjs scripts/shared-catalog.test.mjs scripts/catalog-reuse.test.mjs scripts/title-from-name.test.mjs scripts/pc-link.test.mjs scripts/library-status.test.mjs scripts/trailers.test.mjs",
+    "test:vicio-web": "node --test scripts/home-answers.test.mjs scripts/shared-catalog.test.mjs scripts/catalog-reuse.test.mjs scripts/title-from-name.test.mjs scripts/pc-link.test.mjs scripts/library-status.test.mjs scripts/trailers.test.mjs scripts/library-ahead.test.mjs scripts/title-details.test.mjs",
     "android:web": "astro build && node scripts/android-web.mjs"
   },
   "dependencies": {

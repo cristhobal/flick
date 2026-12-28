@@ -24,6 +24,7 @@ import {
   tmdbMediaType,
 } from "@/lib/data"
 import type { Movie } from "@/lib/data"
+import { actorsAhead, artworkBudget, isHere } from "@/lib/library-ahead"
 import { fetchCreativeCredits, recallCreativeCredits, fetchTvEpisodeGroupSeasons, fetchTvSeasonEpisodes, fetchImages, IMG_URL } from "@/lib/tmdb"
 import type { TMDbCast, TMDbCreativeCredits, TMDbEpisodeGroupSeason } from "@/lib/tmdb"
 import { preloadActors } from "@/lib/tv-preload"
@@ -117,9 +118,39 @@ function castOf(credits: TMDbCreativeCredits | null): TMDbCast[] {
   return cast
 }
 
-/** TV: what the opening already loaded (tv-preload.ts), so the page opens complete. */
+/** What is already here (tv-preload.ts, library-ahead.ts), so the page opens complete. */
 function preloadedCredits(movie: Movie, lang: Parameters<typeof recallCreativeCredits>[2]) {
-  return isTV() && movie.tmdbId ? recallCreativeCredits(movie.tmdbId, tmdbMediaType(movie), lang) : null
+  return movie.tmdbId ? recallCreativeCredits(movie.tmdbId, tmdbMediaType(movie), lang) : null
+}
+
+/**
+ * The backdrop at the size that is already here — a small one, if it isn't — and the better
+ * ones in its place as they come: the original only on a screen that can tell it apart.
+ */
+function useBackdrop(path: string | null): string | null {
+  const [better, setBetter] = useState<{ path: string | null; src: string } | null>(null)
+  const page = backdropUrl(path, "w1280")
+  useEffect(() => {
+    if (!page || isTV()) return
+    let cancelled = false
+    const image = new Image()
+    const show = async (src: string | null) => {
+      if (!src || cancelled) return
+      image.src = src
+      await image.decode()
+      if (!cancelled) setBetter({ path, src })
+    }
+    const across = Math.max(window.innerWidth, window.innerHeight * 0.6 * (16 / 9)) * window.devicePixelRatio
+    const original = across > 1280 && artworkBudget() === "all" ? backdropUrl(path, "original") : null
+    void show(page).catch(() => {}).then(() => show(original)).catch(() => {})
+    return () => {
+      cancelled = true
+      // Megabytes, the original: not to go on arriving under the film.
+      image.src = ""
+    }
+  }, [path, page])
+  if (!page || isTV()) return page
+  return better?.path === path ? better.src : isHere(page) ? page : backdropUrl(path, "w300")
 }
 
 export default function MovieDetailPage({
@@ -140,7 +171,7 @@ export default function MovieDetailPage({
   const [tmdbEpisodesBySeason, setTmdbEpisodesBySeason] = useState<Record<number, Movie[]>>({})
   const [tmdbEpisodeGroupSeasons, setTmdbEpisodeGroupSeasons] = useState<{ season: number; title: string; episodes: Movie[] }[]>([])
   const [tmdbEpisodesLoading, setTmdbEpisodesLoading] = useState(false)
-  const [castReady, setCastReady] = useState(false)
+  const [castReady, setCastReady] = useState(Boolean(creativeCredits))
   const [screenshots, setScreenshots] = useState<string[]>([])
   const [creativeCardWidth, setCreativeCardWidth] = useState<number | null>(null)
   const creativeCardRefs = useRef<Record<string, HTMLDivElement | null>>({})
@@ -158,7 +189,7 @@ export default function MovieDetailPage({
 
   useEffect(() => {
     const known = preloadedCredits(movie, lang)
-    setCastReady(false)
+    setCastReady(Boolean(known))
     setCast(castOf(known))
     setCreativeCredits(known)
     setTmdbEpisodesBySeason((seasons) => (Object.keys(seasons).length > 0 ? {} : seasons))
@@ -182,9 +213,9 @@ export default function MovieDetailPage({
     }
   }, [movie.tmdbId, movie.type, lang])
 
-  // TV: the pages of the actors shown here, ready before the remote gets to them.
+  // The pages of the actors shown here, ready before anyone gets to them.
   useEffect(() => {
-    if (tv && cast.length > 0) return preloadActors(cast, lang)
+    if (cast.length > 0) return tv ? preloadActors(cast, lang) : actorsAhead(cast, lang)
   }, [tv, cast, lang])
 
   useEffect(() => {
@@ -349,7 +380,7 @@ export default function MovieDetailPage({
     }
   }, [mapTmdbEpisodes, movie.seriesEpisodes?.length, movie.tmdbId, movie.type, selectedSeason, tmdbEpisodeGroupSeasons.length, tmdbEpisodesBySeason, tmdbSeasonList, lang])
 
-  const bgSrc = backdropUrl(movie.backdropPath, "original")
+  const bgSrc = useBackdrop(movie.backdropPath)
   const posterSrc = posterUrl(movie.posterPath, "w500")
   const isLocalPlayback = movie.trailerUrl?.startsWith("/api/local-video/") ?? false
   // In local dev mode, a title reached from outside the library (e.g. a filmography

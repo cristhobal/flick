@@ -5,6 +5,7 @@ import { createPortal } from "react-dom"
 import { isTV } from "@/lib/tv"
 import { Star, Calendar, MapPin, VenusAndMars, Film } from "lucide-react"
 import type { TMDbCast, TMDbPerson } from "@/lib/tmdb"
+import { aimAtActor } from "@/lib/library-ahead"
 import { fetchPersonDetails } from "@/lib/tmdb"
 import { IMG_URL } from "@/lib/tmdb"
 import { useI18n } from "@/i18n/I18nProvider"
@@ -141,6 +142,7 @@ export default function CastCard({ actor, index = 0, onActorClick }: CastCardPro
     if (showExpanded || showTimerRef.current) return
     showTimerRef.current = setTimeout(() => {
       showTimerRef.current = undefined
+      void aimAtActor(actor.id, lang)
       if (!cardRef.current) return
       const rect = cardRef.current.getBoundingClientRect()
       const previewWidth = Math.min(360, window.innerWidth - 24)
@@ -210,6 +212,7 @@ export default function CastCard({ actor, index = 0, onActorClick }: CastCardPro
         ref={cardRef}
         onMouseEnter={handleCardEnter}
         onMouseLeave={handleCardLeave}
+        onPointerDown={() => void aimAtActor(actor.id, lang)}
         onClick={() => onActorClick?.(actor.id, actor.name)}
         className="w-28 shrink-0 snap-start cursor-pointer sm:w-32"
       >
