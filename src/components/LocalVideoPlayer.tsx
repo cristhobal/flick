@@ -42,7 +42,9 @@ import { useI18n } from "@/i18n/I18nProvider"
 import { useMediaSync } from "@/lib/media-sync"
 import { useAssSubtitle } from "@/lib/ass-renderer"
 import { resolveEpisodeMarkers, type MarkerInterval } from "@/lib/episode-markers"
+import PauseScreen from "@/components/PauseScreen"
 import { backdropUrl, posterUrl, stillUrl, type Movie } from "@/lib/data"
+import { pauseLayout, preparePause } from "@/lib/pause-info"
 import { getWatchProgress, markWatched, recordPlaybackActivity, saveWatchProgress } from "@/lib/watch-progress"
 import { castOpening, useCastReceiver, type CastPlayerControls } from "@/lib/cast/use-cast-receiver"
 import { cast, castAvailable, onCastHandBack, useCast } from "@/lib/cast/sender"
@@ -78,7 +80,6 @@ import {
   RotateCcw,
   RotateCw,
   ListRestart,
-  Star,
   SkipForward,
   SkipBack,
   Rewind,
@@ -174,8 +175,6 @@ const BUFFERING_INDICATOR_DELAY_MS = 250
 // so viewport breakpoints alone would give it the desktop sizes).
 const COMPACT_MAX_WIDTH = 640
 const COMPACT_MAX_HEIGHT = 420
-// Shorter still (a phone in portrait, player inline): the pause card drops its synopsis.
-const TINY_MAX_HEIGHT = 300
 // Narrower than this (a phone in portrait), buttons drop their labels.
 const NARROW_MAX_WIDTH = 520
 
@@ -184,8 +183,7 @@ const NARROW_MAX_WIDTH = 520
 function isPlayerSurface(target: HTMLElement): boolean {
   return Boolean(target.closest("[data-player-surface]"))
 }
-// How long the video has to sit paused before the streaming-style info card
-// (artwork + title + season/episode + synopsis + rating) fades in over it.
+// How long the video has to sit paused before the pause screen comes in over it.
 const PAUSE_INFO_DELAY_MS = 5000
 // "You're watching" card shown as an episode starts (see nowPlayingPhase).
 const NOW_PLAYING_VISIBLE_MS = 5000
@@ -454,7 +452,7 @@ export default function LocalVideoPlayer({
   seriesId,
   prefsKey,
 }: LocalVideoPlayerProps) {
-  const { t } = useI18n()
+  const { lang, t } = useI18n()
   const videoRef = useRef<HTMLVideoElement>(null)
   const assContainerRef = useRef<HTMLDivElement>(null)
   const audioRef = useRef<HTMLAudioElement>(null)
@@ -1510,11 +1508,15 @@ export default function LocalVideoPlayer({
       intentPlayingRef.current = false
       startGateRef.current.cancel()
       setPlaying(false)
+      // Paused, not starting any more: or the spinner turned for good, and the pause
+      // screen never came.
+      setStarted(true)
       return
     }
     if (video.paused) startPlayback()
     else {
       intentPlayingRef.current = false
+      setStarted(true)
       video.pause()
     }
   }, [startPlayback])
@@ -2658,6 +2660,12 @@ export default function LocalVideoPlayer({
     }
   }, [started, playing, buffering, scrubbing, showNextCard, episodesOpen, media, hideControls])
 
+  // What it says besides, and its pictures, meanwhile.
+  const pausePictures = pauseLayout(playerSize) === "side"
+  useEffect(() => {
+    if (started && !playing && !buffering && media) void preparePause(media, nextEpisode, lang, pausePictures)
+  }, [started, playing, buffering, media, nextEpisode, lang, pausePictures])
+
   // ---- "You're watching" card ----
   // As an episode starts playing, a small card top-left says which one it is, then
   // fades away — most useful right after the next episode loaded by itself (or in
@@ -2873,7 +2881,6 @@ export default function LocalVideoPlayer({
   }, [registerActivity, skip, togglePlay, showPauseCard, seekTo])
   const compact = playerSize.width > 0 &&
     (playerSize.width < COMPACT_MAX_WIDTH || playerSize.height < COMPACT_MAX_HEIGHT)
-  const tiny = compact && playerSize.height < TINY_MAX_HEIGHT
   const narrow = compact && playerSize.width < NARROW_MAX_WIDTH
 
   // A click/tap on the picture itself (the video, the pause card). Mouse: play/pause,
@@ -2904,48 +2911,6 @@ export default function LocalVideoPlayer({
     }
     if (chromeVisible) hideControls()
     else registerActivity()
-  }
-
-  const isEpisode = Boolean(media?.episodeNumber)
-  const pauseSynopsis = media?.episodeSynopsis || media?.description || media?.longDescription || ""
-  // The pause card's metadata, as a list so the divider between entries can be drawn by
-  // position — the fields are all optional, and rendering them inline left dividers
-  // dangling whenever one was missing.
-  const pauseMeta: { key: string; node: React.ReactNode }[] = []
-  if (media) {
-    if (media.contentRating) {
-      pauseMeta.push({
-        key: "contentRating",
-        // The one thing that stays a box: a maturity rating is read as a certification
-        // mark, not as a word in a sentence.
-        node: (
-          <span className="rounded-[3px] border border-white/35 px-1.5 py-px text-[10px] font-medium tracking-wide text-white/80 sm:text-[11px]">
-            {media.contentRating}
-          </span>
-        ),
-      })
-    }
-    if (media.rating > 0) {
-      pauseMeta.push({
-        key: "rating",
-        node: (
-          <span className="flex items-center gap-1.5 font-semibold text-amber-400">
-            <Star className="size-3.5 fill-current sm:size-4" />
-            {media.rating.toFixed(1)}
-          </span>
-        ),
-      })
-    }
-    if (media.year > 0) pauseMeta.push({ key: "year", node: <span>{media.year}</span> })
-    if (media.duration && media.duration !== "-") {
-      pauseMeta.push({ key: "duration", node: <span>{media.duration}</span> })
-    }
-    if (media.quality) {
-      pauseMeta.push({ key: "quality", node: <span className="tracking-wide">{media.quality}</span> })
-    }
-    if (media.genre) {
-      pauseMeta.push({ key: "genre", node: <span className="hidden sm:inline">{media.genre}</span> })
-    }
   }
 
   return (
@@ -3076,21 +3041,22 @@ export default function LocalVideoPlayer({
         }}
       />
 
-      {/* Subtitles stay up while the pause card is showing. They used to be hidden for
-          it, which made sense when the card covered the picture with artwork; now that
-          it lets the frozen frame through, the line that was on screen has to stay on
-          screen with it. All three layers sit at z-10, above the card (z-auto), so the
-          card's scrim never washes them out. They freeze on their own: the clock they
-          read stops advancing when playback does. */}
+      {/* The subtitles make way for the pause screen, which has the whole player, and are
+          back with the first touch. They freeze on their own: the clock they read stops
+          advancing when playback does. */}
 
       {/* JASSUB (ASS/SSA subtitle renderer) mounts its own <canvas> inside this
           stable, React-childless container — see ass-renderer.ts for why the
           canvas can't be a React element. */}
-      <div ref={assContainerRef} data-pip-keep className="pointer-events-none absolute inset-0 z-10" />
+      <div
+        ref={assContainerRef}
+        data-pip-keep
+        className={cn("pointer-events-none absolute inset-0 z-10 transition-opacity duration-300", showPauseCard && "opacity-0")}
+      />
 
       {/* Blu-ray (PGS) bitmap subtitles */}
       {isPgsSubtitle && (
-        <div data-pip-keep className="contents">
+        <div data-pip-keep className={showPauseCard ? "hidden" : "contents"}>
           <PgsSubtitleView cuesRef={pgsCuesRef} getTime={getPgsTime} videoRef={videoRef} />
         </div>
       )}
@@ -3173,75 +3139,23 @@ export default function LocalVideoPlayer({
         </div>
       )}
 
-      {/* "Paused for a while" info card — a left-anchored block with the title,
-          season/episode, meta and synopsis. What sits behind it is the paused frame
-          itself: no artwork is drawn over the video, so pausing freezes the picture
-          (and its subtitle, which keeps rendering at z-10 above this) exactly where it
-          stopped. The scrim comes in two parts: a flat dim that pushes the whole frame
-          back so the card reads as the foreground, plus a ramp over the text column
-          that takes it most of the way to black. The picture stays readable on the
-          right, but it is clearly the background — the copy wins. Clicking anywhere on
-          it resumes. The controls return as soon as the viewer interacts. */}
-      {showPauseCard && media && (
-        <div
-          data-player-pause-card
-          className="absolute inset-0 cursor-pointer animate-fade-in"
-          data-player-surface
-          onClick={(event) => handleSurfaceTap(event.clientX)}
-        >
-          <>
-              <div className="absolute inset-0 bg-black/55" />
-              <div className="absolute inset-0 bg-gradient-to-r from-black/90 via-black/65 to-transparent" />
-
-              {/* Spacing is per-element rather than one flat gap: the eyebrow belongs tight
-                  to the title, the synopsis wants air from the metadata. That rhythm is
-                  most of what separates this from a stack of evenly spaced lines. */}
-              <div className={cn("relative flex h-full max-w-2xl flex-col justify-center", compact ? "max-w-[70%] px-[max(1.5rem,env(safe-area-inset-left))]" : "px-6 sm:px-14")}>
-                <div className="animate-fade-up stagger-1 flex items-center gap-2.5 text-white/45">
-                  <Pause className={cn("fill-current", compact ? "size-3" : "size-3.5 sm:size-4")} />
-                  <span className={cn("font-semibold uppercase tracking-[0.22em]", compact ? "text-[9px]" : "text-[10px] sm:text-[11px]")}>
-                    {t("player.paused")}
-                  </span>
-                </div>
-
-                {/* font-bold, not font-black: at display sizes the heaviest weight closes up
-                    the counters and reads as shouting rather than as a title card. */}
-                <h2 className={cn("animate-fade-up stagger-2 text-balance font-bold leading-[1.05] tracking-tight text-white drop-shadow-[0_2px_14px_rgba(0,0,0,0.55)]", compact ? "mt-2 line-clamp-2 text-2xl" : "mt-3 text-3xl sm:mt-4 sm:text-5xl md:text-6xl")}>
-                  {title}
-                </h2>
-
-                {isEpisode && (
-                  <p className={cn("animate-fade-up stagger-2 font-medium text-white/85", compact ? "mt-1.5 line-clamp-1 text-xs" : "mt-2.5 text-sm sm:mt-3 sm:text-base")}>
-                    {media.seasonNumber
-                      ? t("player.seasonEpisode", { season: media.seasonNumber, episode: media.episodeNumber || 0 })
-                      : t("player.episode", { episode: media.episodeNumber || 0 })}
-                    {media.episodeTitle && <span className="text-white/55"> · {media.episodeTitle}</span>}
-                  </p>
-                )}
-
-                {/* One muted line with hairline dividers instead of a row of mismatched
-                    chips (a bordered box next to a filled pill next to bare text). Same
-                    construction as the hero's metadata row, so the two read as one app.
-                    Built as a list and joined so a missing field never strands a divider. */}
-                {pauseMeta.length > 0 && (
-                  <div className={cn("animate-fade-up stagger-3 flex flex-wrap items-center text-white/60", compact ? "mt-2.5 gap-x-2 gap-y-1.5 text-[11px]" : "mt-3.5 gap-x-2.5 gap-y-2 text-xs sm:mt-4 sm:gap-x-3 sm:text-sm")}>
-                    {pauseMeta.map((item, index) => (
-                      <Fragment key={item.key}>
-                        {index > 0 && <span aria-hidden className="h-3.5 w-px bg-white/25" />}
-                        {item.node}
-                      </Fragment>
-                    ))}
-                  </div>
-                )}
-
-                {pauseSynopsis && !tiny && (
-                  <p className={cn("animate-fade-up stagger-4 max-w-xl leading-relaxed text-white/65", compact ? "mt-3 line-clamp-2 text-xs" : "mt-4 line-clamp-3 text-sm sm:mt-5 sm:line-clamp-4 sm:text-base")}>
-                    {pauseSynopsis}
-                  </p>
-                )}
-              </div>
-          </>
-        </div>
+      {/* Paused for a while: what this is, over the frozen frame, on the whole player.
+          Clicking anywhere on it resumes; the controls return as soon as the viewer
+          interacts. */}
+      {media && (
+        <PauseScreen
+          open={showPauseCard}
+          media={media}
+          title={title}
+          nextEpisode={nextEpisode}
+          time={currentTime}
+          duration={duration}
+          rate={rate}
+          formatTime={formatTime}
+          size={playerSize}
+          inPage={!fullscreen && !pseudoFullscreen}
+          onTap={(x) => handleSurfaceTap(x)}
+        />
       )}
 
       {/* "You're watching" — top-left, next to the page's back button (or in the

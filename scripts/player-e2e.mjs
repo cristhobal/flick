@@ -87,8 +87,8 @@ const waitFor = async (pred, ms) => {
   while (Date.now() < end) { if (await pred()) return true; await sleep(100) }
   return false
 }
-const player = () => js(`(() => { const v = document.querySelector("video[data-native-video]") || document.querySelector("video"); const t = document.body.innerText;
-  return v && { paused: v.paused, time: v.currentTime, duration: v.duration, native: v.hasAttribute("data-native-video"), pauseCard: /En pausa|Paused/.test(t) } })()`)
+const player = () => js(`(() => { const v = document.querySelector("video[data-native-video]") || document.querySelector("video");
+  return v && { paused: v.paused, time: v.currentTime, duration: v.duration, native: v.hasAttribute("data-native-video"), pauseCard: !!document.querySelector("[data-player-pause-card]") } })()`)
 const progress = () => js(`JSON.parse(localStorage.getItem("vicio-watch-progress") || "{}")`)
 
 let failures = 0
@@ -131,6 +131,19 @@ try {
   result("no extra play() over the bridge", !(await log()).some((l) => / PLAY$/.test(l)))
   const shown = await player()
   result("no pause card while playing", shown && !shown.pauseCard)
+
+  // ---- Paused for a while: the pause screen, whole, and OK goes on ----
+  // (While the controls of the start are up, OK is for the one with the focus.)
+  await waitFor(() => js(`getComputedStyle(document.querySelector("[data-player-controls]")).opacity === "0"`), 6000)
+  await enter()
+  const card = await waitFor(async () => (await player())?.pauseCard, 8000)
+  const outside = card && await js(`(() => { const card = document.querySelector("[data-player-pause-card]").getBoundingClientRect();
+    return [...document.querySelectorAll("[data-player-pause-card] :is(h2, h3, p, img)")].map((e) => [e, e.getBoundingClientRect()])
+      .filter(([, r]) => r.right > card.right || r.bottom > card.bottom || r.left < card.left).map(([e]) => e.textContent.slice(0, 20)) })()`)
+  result("paused: the pause screen comes in, all of it inside", card && outside.length === 0, card ? outside.join(", ") : "it never came")
+  await enter()
+  const resumed = await waitFor(async () => { const p = await player(); return p && !p.paused && !p.pauseCard }, 3000)
+  result("OK resumes and it leaves", resumed)
 
   // ---- Seek ----
   const before = (await player()).time
