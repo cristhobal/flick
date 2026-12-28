@@ -8,5 +8,6 @@ export function useAssSubtitle(
   _videoRef: React.RefObject<HTMLVideoElement | null>,
   _canvasRef: React.RefObject<HTMLCanvasElement | null>,
   _subUrl: string | null,
-  _fontUrls: string[]
+  _fontUrls: string[],
+  _look: { width: number; height: number; size: number; lift: number; delay: number }
 ): void {}

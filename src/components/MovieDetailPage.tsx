@@ -3,6 +3,7 @@
 import { useState, useMemo, useEffect, useCallback, useLayoutEffect, useRef, useSyncExternalStore } from "react"
 import TvDetail from "@/components/TvDetail"
 import { isTV } from "@/lib/tv"
+import { aimedAt } from "@/lib/video-ahead"
 
 const noSubscribe = () => () => {}
 import { Button } from "@/components/ui/button"
@@ -360,6 +361,9 @@ export default function MovieDetailPage({
     : movie
   const canPlay = isPlayableMovie(detailMovie)
   const watchState = useWatchState(detailMovie.id)
+  // Pressing Play finds the film already looked up, and its disk awake.
+  const playUrl = canPlay ? detailMovie.trailerUrl : undefined
+  useEffect(() => aimedAt(playUrl), [playUrl])
   // Title in the original language, shown under the big localized title when it
   // actually differs (e.g. "Creed" under "Creed. Corazón de campeón").
   const originalTitle =

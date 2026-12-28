@@ -20,9 +20,15 @@
 //   - Seeking. A seek inside what is already buffered is native and instant. A seek
 //     anywhere else starts a fresh stream at the target (a new ffmpeg process,
 //     typically playing again within a second) and discards the old buffer.
+//   - Quality. With `qualities`, it measures what the connection carries while it reads
+//     and moves between them (stream-quality.mjs): the next stretch is asked for in the
+//     new quality where the stored one ends, so the picture never stops for it.
 //   - Timeline. Timestamps in the stream are the container's own (which for MPEG-TS
 //     start at e.g. 0.54s, not 0); `timestampOffset` maps them back so
 //     video.currentTime is always plain movie time.
+
+import { nextRung, rungFor, SOURCE, type Rung } from "@/lib/stream-quality.mjs"
+import { knownKbps, noteKbps } from "@/lib/network"
 
 // How much of the media may sit buffered ahead of the playhead, in bytes. The
 // buffer length in seconds is derived from the stream's measured bitrate, so a
@@ -31,6 +37,7 @@ const AHEAD_BUDGET_BYTES = 96 * 1024 * 1024
 const AHEAD_MIN_S = 8
 const AHEAD_MAX_S = 40
 const AHEAD_DEFAULT_S = 20
+const AHEAD_THRIFTY_S = 25
 // Data further than this behind the playhead is evicted. A rewind that lands inside
 // the kept window is native and instant; one that doesn't restarts ffmpeg, so the
 // window has to clear the skip-back button (10s) with room to spare or every rewind
@@ -43,9 +50,25 @@ const BEHIND_MAX_S = 40
 const BEHIND_DEFAULT_S = 20
 // Coalesce network chunks (usually 16–64 KB) into fewer, larger appends.
 const APPEND_MIN_BYTES = 256 * 1024
+const FIRST_APPEND_BYTES = 16 * 1024
+const SMALL_APPENDS_S = 4
 const BACKPRESSURE_POLL_MS = 400
 const MAX_RETRIES = 3
+// The connection gone is worth waiting for longer than a file that won't convert.
+const MAX_NETWORK_RETRIES = 12
+const RETRY_MAX_MS = 5000
+/** Nothing at all for this long, with room to store it: the connection is dead. */
+const SILENCE_MS = 12_000
 const MAX_INIT_BYTES = 4 * 1024 * 1024
+// The connection is measured over stretches of reading at least this long…
+const MEASURE_MIN_MS = 700
+const MEASURE_MIN_BYTES = 128 * 1024
+/** A conversion comes at several times the film's own pace, and no faster on any connection. */
+const CONVERSION_PACE = 3
+// …once what had piled up on the way while nothing was read is out of it.
+const MEASURE_SKIP_BYTES = 1024 * 1024
+/** A new quality starts this far before the end of what is stored, never right at the picture. */
+const SWITCH_MIN_AHEAD_S = 3
 
 export interface RemuxStreamOptions {
   /** Path of the file relative to the library root (already URL-decoded). */
@@ -54,6 +77,19 @@ export interface RemuxStreamOptions {
   duration: number
   /** Container clock origin in seconds (`startTime` from video-info). */
   startTime: number
+  /** What it may be sent in, the lightest first; without it, as the browser needs it. */
+  qualities?: Rung[]
+  /** The most it goes up to by itself; more only if asked for. */
+  ceiling?: string | null
+  /** Those converted come in AV1: less data for the same picture. */
+  av1?: boolean
+  /** The connection as known before starting. */
+  kbps?: number | null
+  /** The quality picked by hand, if any. */
+  quality?: string
+  /** Buffers less, for phone data: what is stored and never watched is paid for too. */
+  thrifty?: boolean
+  onQuality?: (id: string) => void
   /** Called when the stream fails for good (after retries). */
   onError?: (message: string) => void
 }
@@ -112,8 +148,14 @@ const hex2 = (n: number) => n.toString(16).padStart(2, "0")
 // (High@4.1) and a re-encoded stream alike. Audio, when present, is always AAC-LC.
 function mimeFromInit(init: Uint8Array): string {
   const avcC = indexOfFourCC(init, "avcC")
-  if (avcC < 0) throw new Error("Init segment has no H.264 track")
-  const codecs = [`avc1.${hex2(init[avcC + 5])}${hex2(init[avcC + 6])}${hex2(init[avcC + 7])}`]
+  const av1C = avcC < 0 ? indexOfFourCC(init, "av1C") : -1
+  if (avcC < 0 && av1C < 0) throw new Error("Init segment has no H.264 or AV1 track")
+  const codecs = [
+    avcC >= 0
+      ? `avc1.${hex2(init[avcC + 5])}${hex2(init[avcC + 6])}${hex2(init[avcC + 7])}`
+      : // profile, level and tier; always 8-bit here
+        `av01.${init[av1C + 5] >> 5}.${String(init[av1C + 5] & 31).padStart(2, "0")}${init[av1C + 6] & 128 ? "H" : "M"}.08`,
+  ]
   if (indexOfFourCC(init, "mp4a") >= 0) codecs.push("mp4a.40.2")
   return `video/mp4; codecs="${codecs.join(",")}"`
 }
@@ -154,10 +196,19 @@ export class RemuxStream {
   private streamBytes = 0
   private streamFirstStart = 0
   private retries = 0
+  /** The quality being read, and the one picked by hand ("" = by itself). */
+  private rung: Rung | null = null
+  private pinned = ""
+  private changedAt = 0
+  private kbps = 0
+  /** What to splice in where the stored part ends, instead of reading on. */
+  private splice: Rung | null = null
 
   constructor(video: HTMLVideoElement, opts: RemuxStreamOptions) {
     this.video = video
     this.opts = opts
+    this.kbps = opts.kbps ?? 0
+    this.pinned = opts.quality ?? ""
     this.mediaSource = new MediaSource()
     this.objectUrl = URL.createObjectURL(this.mediaSource)
     this.opened = new Promise((resolve) => {
@@ -172,6 +223,11 @@ export class RemuxStream {
     if (this.destroyed) return
     this.audioIndex = audio
     this.retries = 0
+    const rungs = this.opts.qualities
+    if (rungs?.length) {
+      const own = this.automatic(rungs)
+      this.use(rungs.find((rung) => rung.id === this.pinned) ?? (this.kbps ? rungFor(own, this.kbps) : own[Math.min(1, own.length - 1)]))
+    }
     void this.restart(Math.max(0, at))
   }
 
@@ -181,6 +237,39 @@ export class RemuxStream {
     this.audioIndex = audio
     this.retries = 0
     void this.restart(this.video.currentTime)
+  }
+
+  /** The quality being sent now ("" when there's nothing to choose). */
+  get quality(): string {
+    return this.rung?.id ?? ""
+  }
+
+  /** `id` from the next stretch on, whatever the connection says; "" lets it choose. */
+  setQuality(id: string) {
+    this.pinned = id
+    const rungs = this.opts.qualities
+    if (!rungs || this.destroyed) return
+    const wanted = id ? rungs.find((rung) => rung.id === id) : this.kbps ? rungFor(this.automatic(rungs), this.kbps) : this.rung
+    if (!wanted || wanted === this.rung) return
+    this.retries = 0
+    // Asked for by the viewer: seen at once, not after the forty seconds already stored.
+    if (id) {
+      this.use(wanted)
+      void this.restart(this.video.currentTime)
+    } else this.splice = wanted
+  }
+
+  /** Those it may choose by itself. */
+  private automatic(rungs: Rung[]): Rung[] {
+    const last = rungs.findIndex((rung) => rung.id === this.opts.ceiling)
+    return last < 0 ? rungs : rungs.slice(0, last + 1)
+  }
+
+  private use(rung: Rung) {
+    if (rung === this.rung) return
+    this.rung = rung
+    this.changedAt = performance.now()
+    this.opts.onQuality?.(rung.id)
   }
 
   destroy() {
@@ -220,16 +309,18 @@ export class RemuxStream {
 
   // ---- lifecycle of one stream ----
 
-  private async restart(at: number) {
+  // `keep`: what is stored stays, and the stream carries on from its end.
+  private async restart(at: number, keep = false) {
     const generation = ++this.generation
+    this.splice = null
     this.abortController?.abort()
     const controller = new AbortController()
     this.abortController = controller
 
     // Land the playhead on the requested position now; the picture appears as soon
     // as the first fragments arrive.
-    this.ignoreSeekNear = { time: at, until: performance.now() + 4000 }
-    if (Math.abs(this.video.currentTime - at) > 0.001) {
+    if (!keep) this.ignoreSeekNear = { time: at, until: performance.now() + 4000 }
+    if (!keep && Math.abs(this.video.currentTime - at) > 0.001) {
       try {
         this.video.currentTime = at
       } catch {
@@ -240,9 +331,16 @@ export class RemuxStream {
     try {
       await this.opened
       if (generation !== this.generation) return
-      await this.resetBuffer(generation)
+      if (!keep) await this.resetBuffer(generation)
       if (generation !== this.generation) return
-      await this.pump(generation, at, controller)
+      let from = at
+      let exact = keep
+      // One turn per quality: each picks up where the one before left off.
+      while ((await this.pump(generation, from, controller, exact)) === "splice") {
+        if (generation !== this.generation) return
+        from = this.bufferedEndAt(this.video.currentTime)
+        exact = true
+      }
     } catch (error) {
       log("stream failed", error)
       if (generation !== this.generation || this.destroyed) return
@@ -251,11 +349,22 @@ export class RemuxStream {
   }
 
   private fail(generation: number, at: number, error: unknown) {
-    if (this.retries < MAX_RETRIES) {
+    // fetch and its reads fail with a TypeError when it's the connection.
+    const network = error instanceof TypeError || (error instanceof Error && error.name === "TimeoutError")
+    if (this.retries < (network ? MAX_NETWORK_RETRIES : MAX_RETRIES)) {
       this.retries++
-      window.setTimeout(() => {
-        if (generation === this.generation && !this.destroyed) void this.restart(this.video.currentTime || at)
-      }, 600 * this.retries)
+      const again = () => {
+        window.clearTimeout(timer)
+        window.removeEventListener("online", again)
+        if (generation !== this.generation || this.destroyed) return
+        // What is stored goes on playing meanwhile; the stream picks up after it.
+        const time = this.video.currentTime || at
+        const keep = network && this.aheadSeconds() > 0.5
+        void this.restart(keep ? this.bufferedEndAt(time) : time, keep)
+      }
+      const timer = window.setTimeout(again, Math.min(RETRY_MAX_MS, 600 * this.retries))
+      // The moment the connection is back, not when the wait is over.
+      window.addEventListener("online", again)
       return
     }
     this.opts.onError?.(error instanceof Error ? error.message : String(error))
@@ -291,8 +400,12 @@ export class RemuxStream {
     })
   }
 
-  private async pump(generation: number, at: number, controller: AbortController) {
+  private async pump(generation: number, at: number, controller: AbortController, exact: boolean): Promise<"splice" | void> {
     const params = new URLSearchParams({ start: at.toFixed(3), audio: String(this.audioIndex) })
+    if (this.rung) params.set("quality", this.rung.id)
+    if (this.rung && this.rung.id !== SOURCE && this.opts.av1) params.set("av1", "1")
+    // Joined to what is stored: from there, not from a few seconds before.
+    if (exact) params.set("exact", "1")
     const response = await fetch(`/api/local-remux/${encodeURIComponent(this.opts.relPath)}?${params}`, {
       signal: controller.signal,
     })
@@ -308,6 +421,7 @@ export class RemuxStream {
     let queued = 0
     let firstAppendDone = false
     this.streamBytes = 0
+    const meter = this.meter()
 
     const flush = async () => {
       if (queued === 0) return
@@ -318,8 +432,11 @@ export class RemuxStream {
       if (generation !== this.generation) return
       if (!firstAppendDone) {
         firstAppendDone = true
-        this.afterFirstAppend(at)
+        this.retries = 0
+        if (exact) this.streamFirstStart = at
+        else this.afterFirstAppend(at)
       }
+      log("stored", this.aheadSeconds().toFixed(1), "s ahead of", this.video.currentTime.toFixed(1), "in", data.length, "bytes")
       this.updateBitrate()
       this.evictBehind()
     }
@@ -328,7 +445,7 @@ export class RemuxStream {
       for (;;) {
         let chunk: ReadableStreamReadResult<Uint8Array>
         try {
-          chunk = await reader.read()
+          chunk = await this.readOrGiveUp(reader)
         } catch (error) {
           if (generation !== this.generation) return
           // The server drops the connection when ffmpeg exits with an error. That
@@ -367,12 +484,22 @@ export class RemuxStream {
           queued += value.length
         }
         this.streamBytes += value.length
+        meter.read(value.length)
 
-        if (queued >= APPEND_MIN_BYTES) {
+        // With little stored, pieces go in as they come: the picture is waiting for them.
+        if (queued >= (this.aheadSeconds() > SMALL_APPENDS_S ? APPEND_MIN_BYTES : FIRST_APPEND_BYTES)) {
           await flush()
           if (generation !== this.generation) return
-          await this.waitForRoom(generation)
+          if (this.shouldSplice()) {
+            reader.cancel().catch(() => {})
+            return "splice"
+          }
+          if (await this.waitForRoom(generation)) meter.paused()
           if (generation !== this.generation) return
+          if (this.shouldSplice()) {
+            reader.cancel().catch(() => {})
+            return "splice"
+          }
         }
       }
       await flush()
@@ -382,6 +509,82 @@ export class RemuxStream {
     }
     if (generation !== this.generation) return
     this.finish(generation, at)
+  }
+
+  private readOrGiveUp(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<ReadableStreamReadResult<Uint8Array>> {
+    return new Promise((resolve, reject) => {
+      const timer = window.setTimeout(() => {
+        reader.cancel().catch(() => {})
+        reject(new DOMException("No data", "TimeoutError"))
+      }, SILENCE_MS)
+      reader.read().then(resolve, reject).finally(() => window.clearTimeout(timer))
+    })
+  }
+
+  /** Measures the connection from the reads themselves (see MEASURE_…). */
+  private meter() {
+    let since = 0
+    let bytes = 0
+    let skip = MEASURE_SKIP_BYTES / 8
+    return {
+      read: (length: number) => {
+        const now = performance.now()
+        if (skip > 0) {
+          skip -= length
+          since = now
+          return
+        }
+        bytes += length
+        if (now - since < MEASURE_MIN_MS || bytes < MEASURE_MIN_BYTES) return
+        const seen = (bytes * 8) / (now - since)
+        if (this.rung && this.rung.id !== SOURCE && seen > this.rung.kbps * CONVERSION_PACE) {
+          // This is how fast the PC converts it: the connection carries that at least.
+          this.kbps = Math.max(seen, this.kbps * 0.95)
+          if (seen > (knownKbps() ?? 0)) noteKbps(seen)
+        } else {
+          // Falls at once, rises little by little: a stop costs more than a softer picture.
+          this.kbps = this.kbps === 0 || seen < this.kbps ? seen * 0.7 + (this.kbps || seen) * 0.3 : seen * 0.4 + this.kbps * 0.6
+          noteKbps(this.kbps)
+        }
+        since = now
+        bytes = 0
+      },
+      paused: () => {
+        skip = MEASURE_SKIP_BYTES
+        bytes = 0
+      },
+    }
+  }
+
+  /** Whether to leave this quality for another one, here and now. */
+  private shouldSplice(): boolean {
+    const rungs = this.opts.qualities
+    if (!rungs || !this.rung) return false
+    if (!this.splice && !this.pinned) {
+      this.splice = nextRung({
+        rungs: this.automatic(rungs),
+        current: this.rung.id,
+        kbps: this.kbps,
+        ahead: this.aheadSeconds(),
+        sinceChangeMs: performance.now() - this.changedAt,
+      })
+    }
+    if (!this.splice) return false
+    // Too little stored to join anything to it without the seam being seen.
+    if (this.aheadSeconds() < SWITCH_MIN_AHEAD_S) return false
+    log("quality", this.rung.id, "→", this.splice.id, Math.round(this.kbps), "kbps")
+    this.use(this.splice)
+    this.splice = null
+    return true
+  }
+
+  /** Where the stored stretch the picture is in ends. */
+  private bufferedEndAt(time: number): number {
+    const ranges = this.video.buffered
+    for (let i = 0; i < ranges.length; i++) {
+      if (time >= ranges.start(i) - 0.3 && time <= ranges.end(i) + 0.3) return ranges.end(i)
+    }
+    return time
   }
 
   private bufferedEnd(): number {
@@ -415,6 +618,14 @@ export class RemuxStream {
   private async initialiseBuffer(generation: number, init: Uint8Array) {
     const mime = mimeFromInit(init)
     log("init segment", init.length, "bytes,", mime)
+    const tracks = (type: string) => type.split(",").length
+    if (this.sourceBuffer && mime !== this.mime && tracks(mime) === tracks(this.mime) && "changeType" in this.sourceBuffer) {
+      // Another quality: the same tracks, and what is stored stays.
+      if (!MediaSource.isTypeSupported(mime)) throw new Error(`Browser can't play ${mime}`)
+      await this.whenIdle(this.sourceBuffer)
+      this.sourceBuffer.changeType(mime)
+      this.mime = mime
+    }
     if (this.sourceBuffer && mime !== this.mime) {
       // Codecs changed (e.g. the file has no audio on this track): rebuild the buffer.
       await this.whenIdle(this.sourceBuffer)
@@ -507,6 +718,7 @@ export class RemuxStream {
   }
 
   private aheadLimitSeconds(): number {
+    if (this.opts.thrifty) return AHEAD_THRIFTY_S
     if (this.bytesPerSecond <= 0) return AHEAD_DEFAULT_S
     return Math.min(AHEAD_MAX_S, Math.max(AHEAD_MIN_S, AHEAD_BUDGET_BYTES / this.bytesPerSecond))
   }
@@ -527,9 +739,12 @@ export class RemuxStream {
 
   // Pause reading from the network while enough is buffered. Also unblocks on
   // `seeking`/`timeupdate` so playback consuming data (or a seek) resumes it promptly.
-  private async waitForRoom(generation: number) {
+  // Returns whether it had to wait.
+  private async waitForRoom(generation: number): Promise<boolean> {
+    let waited = false
     while (generation === this.generation && !this.destroyed) {
-      if (this.aheadSeconds() < this.aheadLimitSeconds()) return
+      if (this.aheadSeconds() < this.aheadLimitSeconds() || this.shouldSpliceNow()) return waited
+      waited = true
       await new Promise<void>((resolve) => {
         const done = () => {
           window.clearTimeout(timer)
@@ -542,6 +757,17 @@ export class RemuxStream {
         this.video.addEventListener("seeking", done, { once: true })
       })
     }
+    return waited
+  }
+
+  // The pause between reads is also when a better quality gets its turn.
+  private shouldSpliceNow(): boolean {
+    if (this.splice) return true
+    const rungs = this.opts.qualities
+    return Boolean(
+      rungs && this.rung && !this.pinned &&
+        nextRung({ rungs: this.automatic(rungs), current: this.rung.id, kbps: this.kbps, ahead: this.aheadSeconds(), sinceChangeMs: performance.now() - this.changedAt })
+    )
   }
 
   private evictBehind(aggressive = false) {

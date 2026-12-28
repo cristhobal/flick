@@ -3,6 +3,7 @@
 import { useState, useRef, useEffect, useCallback, useLayoutEffect } from "react"
 import { createPortal } from "react-dom"
 import { isTV } from "@/lib/tv"
+import { aimedAt } from "@/lib/video-ahead"
 import { Button } from "@/components/ui/button"
 import { Check, Play, Star } from "lucide-react"
 import type { Movie } from "@/lib/data"
@@ -239,6 +240,8 @@ export default function EpisodeCard({
         // row — that (like the old fixed px height) left an empty band at the bottom.
         className="self-start"
         onMouseEnter={handleCardEnter}
+        onPointerEnter={() => aimedAt(episode.trailerUrl)}
+        onFocus={() => aimedAt(episode.trailerUrl)}
         onMouseLeave={handleCardLeave}
       >
         <div

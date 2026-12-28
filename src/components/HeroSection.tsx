@@ -9,6 +9,7 @@ import { fetchDetailWithVideos } from "@/lib/tmdb"
 import { useI18n } from "@/i18n/I18nProvider"
 import { displayLanguage } from "@/i18n/translations"
 import { useWatchState } from "@/lib/use-watch-state"
+import { aimedAt } from "@/lib/video-ahead"
 
 interface HeroSectionProps {
   movie: Movie
@@ -169,6 +170,8 @@ export default function HeroSection({
                 <Button
                   size="default"
                   className="h-11 gap-2 border-0 bg-white px-5 text-sm text-black transition-all duration-300 hover:scale-105 hover:bg-neutral-200 active:scale-95 sm:px-6 sm:text-base lg:h-13 lg:gap-2.5 lg:px-8 lg:text-lg"
+                  onPointerEnter={() => aimedAt(playableMovie.trailerUrl)}
+                  onFocus={() => aimedAt(playableMovie.trailerUrl)}
                   onClick={() => onPlay?.(playableMovie)}
                 >
                   <Play className="size-4 fill-black sm:size-5 lg:size-[22px]" />

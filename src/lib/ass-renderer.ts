@@ -25,6 +25,10 @@
 //    blank until playback resumed; every track change now forces a repaint at the
 //    current position.
 //
+// Looks: what is said is drawn in VICIO's one style whatever the file asks for, and
+// signs and songs as their author made them (subtitle-style.mjs). The track is kept as
+// it came and dressed on its way to the screen, so another size only draws it again.
+//
 // One JASSUB instance lives for the whole player (switching track = `setTrack`, no
 // worker restart), and every fetched track is kept in memory, so turning subtitles
 // off and back on, or switching back to a language already seen, is immediate.
@@ -34,7 +38,7 @@
 // can NOT be a React-rendered element reused across instances. React owns a stable,
 // empty container <div> (containerRef) and this hook creates a brand-new <canvas>
 // inside it per instance, removing it on cleanup.
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import JASSUB from "jassub"
 import {
   NATIVE_SUBTITLE_PREFIX,
@@ -43,6 +47,7 @@ import {
   sampleToAss,
   subscribeNativeSubtitles,
 } from "@/lib/native-subtitles"
+import { DIALOGUE, dialogueBottom, dialogueSize, dressHeader, fontsOf, lineDresser, readHeader, splitAss, STYLE_BOTTOM, type Look } from "@/lib/subtitle-style.mjs"
 // The worker script is dist/worker/worker.js — the RPC wrapper that actually exposes
 // the ASSRenderer class (via abslink/comlink) for the main thread to talk to. It's easy
 // to mistake dist/wasm/jassub-worker.js for the worker entry point since it also looks
@@ -82,6 +87,15 @@ const EMPTY_TRACK = [
   "",
 ].join("\n")
 
+export interface SubtitleLook extends Look {
+  /** Seconds the lines are held back (or, below 0, brought forward). */
+  delay?: number
+}
+
+// The complete track means reading the whole file, on the disk the film itself is coming
+// from: it waits until that has started and has something stored.
+const FULL_TRACK_DELAY_MS = 5000
+
 // Window around the playhead: a little before it (a line that started just before
 // still has to show) and a couple of minutes after.
 const WINDOW_BEFORE_S = 15
@@ -104,7 +118,8 @@ interface TrackData {
   header: string
   lines: Set<string>
   ranges: Array<[number, number]>
-  windowInFlight: boolean
+  /** The stretch being fetched now. */
+  coming: { from: number; to: number; stop: AbortController } | null
   fullRequested: boolean
   // Native tracks: the current instance already has the header and lines so far.
   shown?: boolean
@@ -117,32 +132,11 @@ interface TrackData {
 }
 
 function newTrackData(): TrackData {
-  return { complete: false, full: "", header: "", lines: new Set(), ranges: [], windowInFlight: false, fullRequested: false }
-}
-
-// Splits an ASS document into its header (everything up to the first event) and its
-// event lines.
-function splitAss(text: string): { header: string; lines: string[] } {
-  const all = text.replace(/\r\n?/g, "\n").split("\n")
-  const firstEvent = all.findIndex((line) => /^(Dialogue|Comment):/.test(line))
-  if (firstEvent === -1) return { header: text, lines: [] }
-  return {
-    header: all.slice(0, firstEvent).join("\n"),
-    lines: all.slice(firstEvent).filter((line) => line.startsWith("Dialogue:")),
-  }
+  return { complete: false, full: "", header: "", lines: new Set(), ranges: [], coming: null, fullRequested: false }
 }
 
 function partialTrack(data: TrackData): string {
   return `${data.header}\n${[...data.lines].join("\n")}\n`
-}
-
-// Font families a piece of ASS asks for: every style's font, plus inline \fn tags.
-function fontFamilies(text: string): string[] {
-  const families = new Set<string>()
-  for (const match of text.matchAll(/^Style:\s*[^,]*,\s*([^,]+),/gm)) families.add(match[1].trim().replace(/^@/, ""))
-  for (const match of text.matchAll(/\\fn([^\\}]+)/g)) families.add(match[1].trim().replace(/^@/, ""))
-  families.delete("")
-  return [...families]
 }
 
 // System fonts by family, fetched once per page from the server (fontconfig, or the
@@ -163,7 +157,7 @@ function fetchSystemFont(family: string): Promise<Uint8Array | null> {
 
 function withWindow(url: string, start: number, end: number): string {
   const separator = url.includes("?") ? "&" : "?"
-  return `${url}${separator}start=${start.toFixed(2)}&end=${end.toFixed(2)}`
+  return `${url}${separator}parts=1&start=${start.toFixed(2)}&end=${end.toFixed(2)}`
 }
 
 // The file's embedded fonts by family name (lowercase) → their URLs, from the server
@@ -216,12 +210,55 @@ function loadedFontsFor(instance: JASSUB): Set<string> {
   return set
 }
 
+function repaintNow(instance: JASSUB, video: HTMLVideoElement | null) {
+  if (!video || video.readyState < 2 || !video.videoWidth) return
+  instance
+    .manualRender({ mediaTime: video.currentTime, width: video.videoWidth, height: video.videoHeight, expectedDisplayTime: performance.now() }, true)
+    .catch(() => {})
+}
+
+/**
+ * Moves the spoken lines (never the signs) without loading the track again. A line
+ * already on screen stays where libass first put it until the size it draws at changes:
+ * so it does, by a hair, and back.
+ */
+async function moveSpeech(instance: JASSUB, canvas: HTMLElement | null, lift: number, look: Look) {
+  const styles = await instance.renderer.getStyles()
+  const at = styles.findIndex((style) => style.Name === STYLE_BOTTOM)
+  if (at < 0) return
+  const playResY = styles[at].FontSize / dialogueSize(look)
+  const MarginV = Math.round((dialogueBottom(look) + lift) * playResY)
+  if (styles[at].MarginV === MarginV) return
+  await instance.renderer.setStyle({ ...styles[at], MarginV }, at)
+  const { clientWidth = 0, clientHeight = 0 } = canvas ?? {}
+  if (!clientWidth || !clientHeight) return
+  await instance.resize(false, Math.round(clientWidth * devicePixelRatio), Math.round(clientHeight * devicePixelRatio) - 2)
+  await instance.resize(true)
+}
+
+/** Hands over what has arrived so far, in whole lines, once the script's header is in. */
+async function readLines(res: Response, take: (text: string) => void): Promise<void> {
+  const reader = res.body?.getReader()
+  if (!reader) return take(await res.text())
+  const decoder = new TextDecoder()
+  let text = ""
+  for (;;) {
+    const { done, value } = await reader.read()
+    text += done ? decoder.decode() : decoder.decode(value, { stream: true })
+    if (done) return take(text)
+    const whole = text.slice(0, text.lastIndexOf("\n") + 1)
+    if (/\[Events\]\s*\nFormat:.*\n/.test(whole)) take(whole)
+  }
+}
+
 export function useAssSubtitle(
   videoRef: React.RefObject<HTMLVideoElement | null>,
   containerRef: React.RefObject<HTMLElement | null>,
   subUrl: string | null,
-  fontUrls: string[]
+  fontUrls: string[],
+  look: SubtitleLook = { width: 16, height: 9 }
 ) {
+  const { width, height, size = 1 } = look
   const instanceRef = useRef<JASSUB | null>(null)
   const tracksRef = useRef(new Map<string, TrackData>())
   const subUrlRef = useRef(subUrl)
@@ -231,6 +268,15 @@ export function useAssSubtitle(
   const [readyGeneration, setReadyGeneration] = useState(0)
   // The instance is only created once subtitles are first wanted — and then kept,
   // so switching them off and on again doesn't pay the WASM start-up a second time.
+  const delayRef = useRef(look.delay ?? 0)
+  const liftRef = useRef(look.lift ?? 0)
+  // What is done to the renderer, one thing after another: a slower font fetch for an
+  // earlier track can't land its setTrack after a later one, nor a style be moved in the
+  // middle of a track's change.
+  const queueRef = useRef<Promise<unknown>>(Promise.resolve())
+  const enqueue = useCallback((step: () => Promise<unknown>) => {
+    queueRef.current = queueRef.current.then(step).catch(() => {})
+  }, [])
   const [wanted, setWanted] = useState(Boolean(subUrl))
   if (subUrl && !wanted) setWanted(true)
 
@@ -249,6 +295,8 @@ export function useAssSubtitle(
     let initTimer: ReturnType<typeof setTimeout> | undefined
 
     const teardown = () => {
+      // What was being asked of this one may never be answered now.
+      queueRef.current = Promise.resolve()
       if (initTimer) clearTimeout(initTimer)
       initTimer = undefined
       if (current) {
@@ -270,6 +318,7 @@ export function useAssSubtitle(
         video,
         canvas,
         subContent: EMPTY_TRACK,
+        timeOffset: -delayRef.current,
         workerUrl,
         wasmUrl,
         modernWasmUrl,
@@ -340,14 +389,7 @@ export function useAssSubtitle(
     // Draw right now at the current position instead of waiting for the next video
     // frame — which never comes while paused.
     const repaint = () => {
-      if (cancelled || instanceRef.current !== instance) return
-      if (video.readyState < 2 || !video.videoWidth) return
-      instance
-        .manualRender(
-          { mediaTime: video.currentTime, width: video.videoWidth, height: video.videoHeight, expectedDisplayTime: performance.now() },
-          true
-        )
-        .catch(() => {})
+      if (!cancelled && instanceRef.current === instance) repaintNow(instance, video)
     }
 
     // Hand libass every font the text asks for BEFORE drawing it. Left to itself,
@@ -356,7 +398,7 @@ export function useAssSubtitle(
     // frame shows the line — and while paused there is no next frame, so a subtitle
     // picked on a paused video stayed invisible until playback resumed.
     const loadedFonts = loadedFontsFor(instance)
-    const prepareFonts = async (text: string) => {
+    const prepareFonts = async (families: string[]) => {
       const embedded = await embeddedFontIndex(fontUrls)
       if (cancelled) return
       const urls: string[] = []
@@ -365,17 +407,16 @@ export function useAssSubtitle(
         loadedFonts.add("\u0000embedded")
         urls.push(...fontUrls)
       }
-      const wanted = fontFamilies(text).filter((family) => !loadedFonts.has(family.toLowerCase()))
+      const wanted = families.filter((family) => !loadedFonts.has(family.toLowerCase()))
       for (const family of wanted) loadedFonts.add(family.toLowerCase())
       // Embedded fonts first (every file of the family: regular, bold, italic…),
       // the system's only for families the file doesn't carry.
       const system: string[] = []
       for (const family of wanted) {
         const own = embedded?.get(family.toLowerCase())
-        if (!own) {
-          system.push(family)
-          continue
-        }
+        // What is said is drawn in this one, and a file may carry only its bold.
+        if (!own || family === DIALOGUE.font) system.push(family)
+        if (!own) continue
         for (const url of own) {
           if (loadedFonts.has(url)) continue
           loadedFonts.add(url)
@@ -388,28 +429,28 @@ export function useAssSubtitle(
       if (fonts.length > 0) await instance.renderer.addFonts(fonts).catch(() => {})
     }
 
-    // Serialised, so a slower font fetch for an earlier track can't land its
-    // setTrack after a later one.
-    let queue: Promise<unknown> = Promise.resolve()
-    const enqueue = (step: () => Promise<unknown>) => {
-      queue = queue.then(step).catch(() => {})
-    }
+    let header = ""
+    let dress = (line: string) => line
     const show = (content: string) => {
       enqueue(async () => {
         if (cancelled || instanceRef.current !== instance) return
-        await prepareFonts(content)
+        const split = splitAss(content)
+        header = dressHeader(split.header, { width, height, size, lift: liftRef.current })
+        dress = lineDresser(readHeader(split.header))
+        const lines = split.lines.map(dress)
+        await prepareFonts(fontsOf(header, lines))
         if (cancelled || instanceRef.current !== instance) return
-        await instance.renderer.setTrack(content)
+        await instance.renderer.setTrack(`${header}\n${lines.join("\n")}\n`)
         repaint()
       })
     }
-    const append = (lines: string[]) => {
+    const append = (fresh: string[]) => {
       enqueue(async () => {
         if (cancelled || instanceRef.current !== instance) return
-        const text = lines.join("\n")
-        await prepareFonts(text)
+        const lines = fresh.map(dress)
+        await prepareFonts(fontsOf(header, lines))
         if (cancelled || instanceRef.current !== instance) return
-        await instance.renderer.processData(text)
+        await instance.renderer.processData(lines.join("\n"))
         repaint()
       })
     }
@@ -490,60 +531,81 @@ export function useAssSubtitle(
 
     const requestFull = () => {
       if (track.complete || track.fullRequested) return
+      // Not started, or with nothing stored yet: the film first.
+      if (video.readyState < 4 || video.seeking) {
+        later(requestFull, 1000)
+        return
+      }
       track.fullRequested = true
       // Not tied to this effect's lifetime: if the viewer switches away and back,
       // the result is still cached for them.
-      fetch(url)
-        .then((res) => (res.ok ? res.text() : Promise.reject(new Error(String(res.status)))))
-        .then(acceptFull)
+      fetch(`${url}&parts=1`)
+        .then(async (res) => {
+          if (!res.ok) throw new Error(String(res.status))
+          // 204: too big to take whole (a karaoke of 50 MB); it goes on in stretches.
+          if (res.status !== 204) acceptFull(await res.text())
+        })
         .catch(() => {
           track.fullRequested = false
         })
+    }
+
+    const later = (what: () => void, ms: number) => {
+      const timer = setTimeout(() => {
+        timers.delete(timer)
+        if (!cancelled) what()
+      }, ms)
+      timers.add(timer)
     }
 
     const covered = (time: number) =>
       track.ranges.some(([from, to]) => from <= time && time < to - WINDOW_PREFETCH_S)
 
     const ensureWindow = () => {
-      if (!isCurrent() || track.complete || track.windowInFlight) return
+      if (!isCurrent() || track.complete) return
       const time = video.currentTime
-      if (!Number.isFinite(time) || covered(time)) return
+      if (!Number.isFinite(time)) return
+      if (track.coming) {
+        // Jumped out of it: the PC stops reading that part and goes on to this one.
+        if (time < track.coming.from || time > track.coming.to) track.coming.stop.abort()
+        return
+      }
+      if (covered(time)) return
       const start = Math.max(0, time - WINDOW_BEFORE_S)
       const end = time + WINDOW_AFTER_S
-      track.windowInFlight = true
-      fetch(withWindow(url, start, end))
+      const stop = new AbortController()
+      track.coming = { from: start, to: end, stop }
+      fetch(withWindow(url, start, end), { signal: stop.signal })
         .then(async (res) => {
           if (!res.ok) throw new Error(String(res.status))
-          const text = await res.text()
           if (res.headers.get("X-Subtitle-Complete") === "1") {
-            acceptFull(text)
-            return
+            acceptFull(await res.text())
+            return true
           }
-          const { header, lines } = splitAss(text)
-          const fresh = lines.filter((line) => !track.lines.has(line))
-          const first = !track.header
-          if (first) track.header = header
-          for (const line of fresh) track.lines.add(line)
+          // Shown as they arrive: the server is still reading the rest of the stretch.
+          await readLines(res, (text) => {
+            const { header, lines } = splitAss(text)
+            const fresh = lines.filter((line) => !track.lines.has(line))
+            const first = !track.header
+            if (first) track.header = header
+            for (const line of fresh) track.lines.add(line)
+            if (first || fresh.length > 0) track.onLines?.(fresh, first)
+          })
           track.ranges.push([start, end])
-          track.onLines?.(fresh, first)
+          return true
         })
-        .catch(() => {
-          // Transient (server busy, network hiccup) — try again shortly.
-          const timer = setTimeout(() => {
-            timers.delete(timer)
-            track.kick?.()
-          }, WINDOW_RETRY_MS)
-          timers.add(timer)
-        })
-        .finally(() => {
-          track.windowInFlight = false
+        .catch(() => stop.signal.aborted)
+        .then((goOn) => {
+          track.coming = null
           // The playhead may have moved on (or jumped) while this one was loading.
-          track.kick?.()
+          if (goOn) track.kick?.()
+          // Transient (server busy, network hiccup): try again shortly.
+          else later(() => track.kick?.(), WINDOW_RETRY_MS)
         })
     }
     track.kick = ensureWindow
 
-    requestFull()
+    later(requestFull, FULL_TRACK_DELAY_MS)
     ensureWindow()
     video.addEventListener("timeupdate", ensureWindow)
     video.addEventListener("seeking", ensureWindow)
@@ -558,7 +620,30 @@ export function useAssSubtitle(
       video.removeEventListener("seeking", ensureWindow)
       for (const timer of timers) clearTimeout(timer)
     }
-  }, [videoRef, subUrl, readyGeneration])
+    // The rest of what it uses is refs, or changes together with these.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [videoRef, subUrl, readyGeneration, width, height, size])
+
+  // Out of the way of the control bar while it's up, and back; only what is said moves.
+  const lift = look.lift ?? 0
+  useEffect(() => {
+    liftRef.current = lift
+    const instance = instanceRef.current
+    if (!instance?.renderer) return
+    enqueue(async () => {
+      if (instanceRef.current !== instance || liftRef.current !== lift) return
+      await moveSpeech(instance, containerRef.current?.querySelector("canvas") ?? null, lift, { width, height, size })
+    })
+  }, [lift, width, height, size, containerRef, enqueue])
+
+  const delay = look.delay ?? 0
+  useEffect(() => {
+    delayRef.current = delay
+    const instance = instanceRef.current
+    if (!instance) return
+    instance.timeOffset = -delay
+    repaintNow(instance, videoRef.current)
+  }, [delay, videoRef])
 
   // Forget cached tracks when the player goes away.
   useEffect(() => {

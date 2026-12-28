@@ -6,7 +6,9 @@ import { Readable } from "node:stream"
 import { appendFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { basename, dirname, extname, join, normalize, relative, resolve, sep } from "node:path"
 import { fileURLToPath } from "node:url"
-import { createHash } from "node:crypto"
+import { createHash, randomBytes } from "node:crypto"
+import { promisify } from "node:util"
+import { constants as zlibConstants, createGzip, gzip } from "node:zlib"
 import { spawn } from "node:child_process"
 import { constants as osConstants, homedir, setPriority } from "node:os"
 import { titleFromName } from "./title-from-name.mjs"
@@ -15,6 +17,13 @@ import { remoteApiMiddleware } from "./remote-api.mjs"
 import { detectLanguage, spanishVariant } from "./subtitle-language.mjs"
 import { sampleMatroskaSubtitles } from "./matroska-subtitle-sample.mjs"
 import { cachedFastMp4, readFastMp4 } from "./fast-mp4.mjs"
+import { factsStore } from "./file-facts.mjs"
+import { leanMatroska, readLean } from "./lean-matroska.mjs"
+import { asUtf8, linesBetween, RAW_TEXT, utf8Lines } from "./subtitle-text.mjs"
+import { convertArgs, hardware } from "./quality-stream.mjs"
+import { isCopyable, SOURCE } from "../src/lib/stream-quality.mjs"
+import { feed, readsStraight } from "./paced-read.mjs"
+import { anyWatched, backgroundJob, isWatched, takeTurn, watch } from "./watched-files.mjs"
 import { cachedMatroskaAttachments, cachedMatroskaLayout, fontNameTableBytes, readFileRange } from "./matroska-layout.mjs"
 
 // Includes the MPEG-TS family (.m2ts/.mts/.ts — Blu-ray remuxes and camcorder
@@ -57,6 +66,9 @@ const PROGRESS_API_PATH = "/api/local-progress"
 const FEATURED_API_PATH = "/api/local-featured"
 const METRICS_API_PATH = "/api/local-playback-metrics"
 const VIDEO_INFO_API_PATH = "/api/local-video-info"
+const NETWORK_API_PATH = "/api/local-network"
+const NETWORK_BYTES = 768 * 1024
+let networkBytes = null
 const SUBTITLE_API_PREFIX = "/api/local-subtitle/"
 const SUBTITLE_RAW_API_PREFIX = "/api/local-subtitle-raw/"
 const SUBTITLE_PGS_API_PREFIX = "/api/local-subtitle-pgs/"
@@ -370,7 +382,26 @@ const VIDEO_READ_CHUNK = 1024 * 1024
 /** The TV app's player asks for an MP4 with its table in pieces (scripts/fast-mp4.mjs). */
 async function streamFastMp4(req, res, filePath) {
   const film = await cachedFastMp4(filePath, statSync(filePath))
-  if (!film) return false
+  if (film) streamMade(req, res, film, readFastMp4, "video/mp4")
+  return Boolean(film)
+}
+
+/** Browsers and ffmpeg ask for a Matroska file without its fonts (scripts/lean-matroska.mjs). */
+async function streamLean(req, res, filePath) {
+  const film = await leanFilm(filePath)
+  if (film) streamMade(req, res, film, readLean, MIME_TYPES[extname(filePath).toLowerCase()])
+  return Boolean(film)
+}
+
+// Whether there is anything to leave out is kept (file-facts.mjs): looking costs a few
+// jumps of the drive, for the many films that have nothing.
+async function leanFilm(filePath) {
+  const lean = await fact(filePath, "lean", async () => Boolean(await leanMatroska(filePath))).catch(() => false)
+  return lean ? leanMatroska(filePath).catch(() => null) : null
+}
+
+/** A film put together here (`film.size` bytes, read with `read`), or the range asked for. */
+function streamMade(req, res, film, read, contentType) {
   const match = /bytes=(\d+)-(\d*)/.exec(req.headers.range ?? "")
   const start = match ? Number(match[1]) : 0
   const end = match?.[2] ? Math.min(Number(match[2]), film.size - 1) : film.size - 1
@@ -379,18 +410,39 @@ async function streamFastMp4(req, res, filePath) {
     res.statusCode = 416
     res.setHeader("Content-Range", `bytes */${film.size}`)
     res.end()
-    return true
+    return
   }
   res.statusCode = match ? 206 : 200
   if (match) res.setHeader("Content-Range", `bytes ${start}-${end}/${film.size}`)
   res.setHeader("Content-Length", end - start + 1)
-  res.setHeader("Content-Type", "video/mp4")
-  const bytes = Readable.from(readFastMp4(film, start, end), { objectMode: false, highWaterMark: VIDEO_READ_CHUNK })
+  res.setHeader("Content-Type", contentType)
+  const bytes = Readable.from(read(film, start, end), { objectMode: false, highWaterMark: VIDEO_READ_CHUNK })
+  sendFrom(bytes, res)
+}
+
+/** The player leaves a request halfway on every jump: the file is let go of then. */
+function sendFrom(bytes, res) {
+  // Gone already, while the film was being looked at: its "close" won't come again, and
+  // a file left open ends the whole server when Node finds it.
+  if (res.destroyed) {
+    bytes.destroy()
+    return
+  }
   bytes.on("error", () => res.destroy())
-  // The player leaves a request halfway on every jump: the file is let go of then.
   res.on("close", () => bytes.destroy())
   bytes.pipe(res)
-  return true
+}
+
+/** Where this server is and which folder it serves, known from the first request. */
+const own = { port: 0, folder: "" }
+
+/**
+ * ffmpeg's input for a film it only wants a part of: without its fonts when it has many
+ * (it reads them all each time it opens the file). `ahead`: it will read a long stretch.
+ */
+async function partialInput(filePath, { ahead = false } = {}) {
+  if (!own.port || !(await leanFilm(filePath))) return [...(ahead ? LONG_READS : []), "-i", filePath]
+  return ["-i", `http://127.0.0.1:${own.port}${VIDEO_API_PREFIX}${encodeURIComponent(relative(own.folder, filePath))}?lean=1`]
 }
 
 function streamVideo(req, res, filePath) {
@@ -420,7 +472,7 @@ function streamVideo(req, res, filePath) {
     res.setHeader("Accept-Ranges", "bytes")
     res.setHeader("Content-Length", end - start + 1)
     res.setHeader("Content-Type", contentType)
-    createReadStream(filePath, { start, end, highWaterMark: VIDEO_READ_CHUNK }).pipe(res)
+    sendFrom(createReadStream(filePath, { start, end, highWaterMark: VIDEO_READ_CHUNK }), res)
     return
   }
 
@@ -428,7 +480,7 @@ function streamVideo(req, res, filePath) {
   res.setHeader("Accept-Ranges", "bytes")
   res.setHeader("Content-Length", stats.size)
   res.setHeader("Content-Type", contentType)
-  createReadStream(filePath, { highWaterMark: VIDEO_READ_CHUNK }).pipe(res)
+  sendFrom(createReadStream(filePath, { highWaterMark: VIDEO_READ_CHUNK }), res)
 }
 
 const TEXT_SUBTITLE_CODECS = new Set(["subrip", "ass", "ssa", "mov_text", "webvtt", "text"])
@@ -473,11 +525,42 @@ function spawnLowPriority(command, args, options) {
   return trackChild(spawn("nice", ["-n", "12", command, ...args], options))
 }
 
+// For reading a long stretch of a film: 4 MB at a time instead of ffmpeg's few KB. A hard
+// drive with more than one reader spends its time moving between them, and this way each
+// move brings something back (measured with the drive busy: 20 s → 7 s).
+const LONG_READS = ["-pkt_size", String(4 * 1024 * 1024)]
+
+/**
+ * The input of a whole pass over a film nobody is waiting for: at a pace the film being
+ * watched doesn't notice (paced-read.mjs), fed by us when the format can be read straight
+ * through. `fed` is what to start the feeding with once the process is up.
+ */
+function wholePassInput(filePath, options = []) {
+  if (!readsStraight(filePath)) return { input: [...LONG_READS, ...options, "-i", filePath], fed: () => {} }
+  return {
+    input: [...options, "-i", "pipe:0"],
+    fed: (child) => {
+      if (child.stdin) feed(child.stdin, filePath).catch(() => child.kill("SIGKILL"))
+    },
+  }
+}
+
 // Run ffprobe/ffmpeg and collect stdout as a Buffer; rejects on non-zero exit.
-function runCapture(command, args, { lowPriority = false } = {}) {
+// `aheadFor`: the film this is work done ahead for; it stops when nobody watches it any more.
+// `askedBy`: the response waiting for this and nothing else; it stops if the client leaves.
+// `fed`: from wholePassInput, what writes the film into it.
+function runCapture(command, args, { lowPriority = false, aheadFor = null, askedBy = null, fed = null } = {}) {
   return new Promise((resolvePromise, rejectPromise) => {
     const spawnFn = lowPriority ? spawnLowPriority : (cmd, cmdArgs, opts) => trackChild(spawn(cmd, cmdArgs, opts))
-    const child = spawnFn(command, args, { stdio: ["ignore", "pipe", "pipe"] })
+    const child = spawnFn(command, args, { stdio: [fed ? "pipe" : "ignore", "pipe", "pipe"] })
+    fed?.(child)
+    if (aheadFor) backgroundJob(aheadFor, child)
+    if (askedBy) {
+      const stop = () => child.kill("SIGKILL")
+      if (askedBy.destroyed) stop()
+      askedBy.once("close", stop)
+      child.on("close", () => askedBy.off("close", stop))
+    }
     const chunks = []
     let stderr = ""
     child.stdout.on("data", (chunk) => chunks.push(chunk))
@@ -490,50 +573,30 @@ function runCapture(command, args, { lowPriority = false } = {}) {
   })
 }
 
-// ffprobe results per file, keyed by path and invalidated when the file's size or
-// mtime changes. Playback fires several requests (video-info, then a remux stream
-// per seek) that all need the same facts; on a multi-GB file on an external drive
-// re-probing each time is wasted latency.
-const probeCache = new Map()
+// What each file holds, kept between runs (file-facts.mjs). Playback fires several
+// requests (video-info, then a remux stream per seek) that all need the same.
+const { fact } = factsStore()
 
 function probeRaw(filePath) {
-  let signature = ""
-  try {
-    const stats = statSync(filePath)
-    signature = `${stats.size}:${stats.mtimeMs}`
-  } catch {
-    // Fall through — ffprobe reports the real error below.
-  }
-  const cached = probeCache.get(filePath)
-  if (cached && cached.signature === signature) return cached.promise
-  const promise = runCapture("ffprobe", [
-    "-v", "error",
-    "-show_entries",
-    "stream=index,codec_type,codec_name,profile,level,channels,pix_fmt,field_order,color_transfer,width,height,avg_frame_rate:stream_tags=language,title,filename,mimetype,NUMBER_OF_FRAMES,NUMBER_OF_FRAMES-eng:stream_disposition=default,forced,hearing_impaired,attached_pic",
-    "-show_entries", "format=duration,start_time,bit_rate",
-    "-show_chapters",
-    "-of", "json",
-    filePath,
-  ]).then((output) => JSON.parse(output.toString("utf8")))
-  probeCache.set(filePath, { signature, promise })
-  promise.catch(() => probeCache.delete(filePath))
-  return promise
+  return fact(filePath, "probe", async () => {
+    const output = await runCapture("ffprobe", [
+      "-v", "error",
+      "-show_entries",
+      "stream=index,codec_type,codec_name,profile,level,channels,pix_fmt,field_order,color_transfer,width,height,avg_frame_rate:stream_tags=language,title,filename,mimetype,NUMBER_OF_FRAMES,NUMBER_OF_FRAMES-eng:stream_disposition=default,forced,hearing_impaired,attached_pic",
+      "-show_entries", "format=duration,start_time,bit_rate",
+      "-show_chapters",
+      "-of", "json",
+      filePath,
+    ])
+    return JSON.parse(output.toString("utf8"))
+  })
 }
 
 // H.264 8-bit 4:2:0 up to level 5.2 decodes in every browser's MSE pipeline, so it
-// can be stream-copied. Anything else (MPEG-2/VC-1 from older Blu-rays, HEVC, 10-bit,
-// 4:2:2, interlaced) is re-encoded to a browser-safe H.264 on the fly.
-const COPYABLE_H264_PROFILES = new Set(["Baseline", "Constrained Baseline", "Main", "Extended", "High"])
+// can be stream-copied (isCopyable). Anything else (MPEG-2/VC-1 from older Blu-rays,
+// HEVC, 10-bit, 4:2:2, interlaced) is converted to a browser-safe one on the fly.
 function pickVideoMode(video) {
-  if (!video) return "copy"
-  const progressive = !video.fieldOrder || video.fieldOrder === "progressive" || video.fieldOrder === "unknown"
-  const copyable =
-    video.codec === "h264" &&
-    video.pixFmt === "yuv420p" &&
-    COPYABLE_H264_PROFILES.has(video.profile) &&
-    (video.level || 0) <= 52 &&
-    progressive
-  return copyable ? "copy" : "transcode"
+  return !video || isCopyable(video) ? "copy" : "transcode"
 }
 
 function frameRate(value) {
@@ -591,37 +654,23 @@ function channelLabel(channels) {
 // from a forced (signs-only) one that the file doesn't label as forced — Dune (2021)
 // ships two untagged Spanish tracks, the DEFAULT one with 134 lines, the other with
 // 2676. Matroska carries the count in its statistics tags (already in the probe);
-// MP4/MOV count it from the sample index (well under a second). Cached per file.
-const subtitleCountCache = new Map()
-function subtitleLineCounts(filePath, streams) {
+// MP4/MOV count it from the sample index. Kept per file.
+async function subtitleLineCounts(filePath, streams) {
   const counts = new Map()
   for (const stream of streams) {
     const tags = stream.tags || {}
     const value = Number(tags.NUMBER_OF_FRAMES ?? tags["NUMBER_OF_FRAMES-eng"])
     if (Number.isFinite(value) && value > 0) counts.set(Number(stream.index), value)
   }
-  if (counts.size > 0 || !/\.(mp4|m4v|mov)$/i.test(filePath)) return Promise.resolve(counts)
-  let signature = ""
-  try {
-    const stats = statSync(filePath)
-    signature = `${stats.size}:${stats.mtimeMs}`
-  } catch {
-    // ffprobe reports the real error.
-  }
-  const cached = subtitleCountCache.get(filePath)
-  if (cached && cached.signature === signature) return cached.promise
-  const promise = runCapture("ffprobe", [
-    "-v", "error", "-count_packets", "-select_streams", "s",
-    "-show_entries", "stream=index,nb_read_packets", "-of", "csv=p=0", filePath,
-  ]).then((output) => {
-    for (const line of output.toString("utf8").split(/\r?\n/)) {
-      const [index, packets] = line.split(",").map(Number)
-      if (Number.isInteger(index) && packets > 0) counts.set(index, packets)
-    }
-    return counts
-  }).catch(() => counts)
-  subtitleCountCache.set(filePath, { signature, promise })
-  return promise
+  if (counts.size > 0 || !/\.(mp4|m4v|mov)$/i.test(filePath)) return counts
+  const counted = await fact(filePath, "subtitleLines", async () => {
+    const output = await runCapture("ffprobe", [
+      "-v", "error", "-count_packets", "-select_streams", "s",
+      "-show_entries", "stream=index,nb_read_packets", "-of", "csv=p=0", filePath,
+    ])
+    return output.toString("utf8").split(/\r?\n/).map((line) => line.split(",").map(Number)).filter(([index, packets]) => Number.isInteger(index) && packets > 0)
+  }).catch(() => [])
+  return new Map(counted)
 }
 
 // A track with under 30% of the lines of the fullest track in its language is a
@@ -884,28 +933,54 @@ function detectAudioLanguages(filePath, audioTracks, duration, device = "cpu") {
   return job
 }
 
+const tvPlaying = () => remoteStatus().some((tv) => tv.now && tv.now.playing)
+const wait = (ms) => new Promise((done) => setTimeout(done, ms).unref())
+
+function filesOf(library) {
+  const relPaths = new Set()
+  for (const group of Object.values(library)) {
+    for (const item of group || []) {
+      if (item.relPath) relPaths.add(item.relPath)
+      for (const episode of item.episodes || []) if (episode.relPath) relPaths.add(episode.relPath)
+      for (const season of item.seasons || []) for (const episode of season.episodes || []) if (episode.relPath) relPaths.add(episode.relPath)
+    }
+  }
+  return [...relPaths]
+}
+
+// What each file holds, found out before anybody opens it: soon after starting, and when
+// the library changes. A few reads per file, only the first time (file-facts.mjs), one
+// file after another and never while something is being watched.
+let learning = Promise.resolve()
+let learned = ""
+function learnLibrary(baseDir, { text, version }) {
+  if (version === learned) return
+  learned = version
+  learning = learning.then(async () => {
+    await wait(LEARN_DELAY_MS)
+    for (const relPath of filesOf(JSON.parse(text))) {
+      while (tvPlaying() || anyWatched()) await wait(5000)
+      if (learned !== version) return // changed again: the next one goes over it
+      const filePath = join(baseDir, relPath)
+      await probeTracks(filePath).catch(() => {}) // still being copied, damaged…
+      await leanFilm(filePath)
+    }
+  }).catch(() => {})
+}
+const LEARN_DELAY_MS = 10_000
+
 // Every file of the library, once: subtitle and audio languages found ahead of time,
 // so asking Hermes never waits on them. One file at a time, low priority, and on hold
-// while a TV is playing something (the disk and CPU are the movie's then).
+// while something is being watched (the disk and CPU are the movie's then).
 async function scanLibraryLanguages(baseDir) {
-  const tvPlaying = () => remoteStatus().some((tv) => tv.now && tv.now.playing)
-  const wait = (ms) => new Promise((done) => setTimeout(done, ms))
   let library
   try {
     library = await buildLibrary(baseDir)
   } catch {
     return
   }
-  const relPaths = []
-  for (const group of Object.values(library)) {
-    for (const item of group || []) {
-      if (item.relPath) relPaths.push(item.relPath)
-      for (const episode of item.episodes || []) if (episode.relPath) relPaths.push(episode.relPath)
-      for (const season of item.seasons || []) for (const episode of season.episodes || []) if (episode.relPath) relPaths.push(episode.relPath)
-    }
-  }
-  for (const relPath of new Set(relPaths)) {
-    while (tvPlaying()) await wait(60000)
+  for (const relPath of filesOf(library)) {
+    while (tvPlaying() || anyWatched()) await wait(60000)
     const filePath = join(baseDir, relPath)
     try {
       const info = await probeTracks(filePath)
@@ -1014,6 +1089,9 @@ async function probeTracks(filePath) {
     // VICIO TV app checks it against the box's decoders).
     video: plan.video,
     bitRate: plan.bitRate,
+    // An MP4 whose table a browser has to download whole before the first picture
+    // (12 MB for a long film): it is better sent as a stream.
+    heavyIndex: await fact(filePath, "heavyIndex", async () => Boolean(await cachedFastMp4(filePath, statSync(filePath)))).catch(() => false),
   }
 }
 
@@ -1023,7 +1101,9 @@ async function probeTracks(filePath) {
 // on the raw, byte-range-seekable file the whole time as the sync "master clock",
 // and only this small <audio> element gets reloaded when the user switches language
 // — see MediaSyncManager (src/lib/media-sync.ts) for how the two stay locked together.
-function streamAudioOnly(res, filePath, audioIndex, startSeconds) {
+async function streamAudioOnly(res, filePath, audioIndex, startSeconds) {
+  const input = await partialInput(filePath)
+  if (res.destroyed) return
   const args = [
     "-hide_banner", "-loglevel", "error", "-nostdin",
     // Survive malformed/unusual streams (odd timestamps, truncated frames) instead
@@ -1039,7 +1119,7 @@ function streamAudioOnly(res, filePath, audioIndex, startSeconds) {
     // ahead of playback while leaving the disk to the video.
     "-readrate_initial_burst", "45",
     "-readrate", "2",
-    "-i", filePath,
+    ...input,
     "-map", `0:a:${audioIndex}`,
     "-vn", "-sn",
     // Force a sample rate AAC always accepts — some sources (48kHz DTS-HD cores,
@@ -1062,7 +1142,7 @@ function streamAudioOnly(res, filePath, audioIndex, startSeconds) {
 // Headers are held back until the first byte so a failure that happens before any
 // output (bad track index, undecodable codec, corrupt file) becomes a real 500 the
 // client can react to, instead of an empty 200 that leaves playback silently stuck.
-function pipeFfmpeg(res, args, contentType, { lowPriority = false } = {}) {
+function pipeFfmpeg(res, args, contentType, { lowPriority = false, otherwise = null } = {}) {
   // The client may already be gone (e.g. it aborted while the caller was probing the
   // file). Its "close" event has fired by now, so nothing would ever kill the child.
   if (res.destroyed || res.closed) return
@@ -1098,7 +1178,13 @@ function pipeFfmpeg(res, args, contentType, { lowPriority = false } = {}) {
       else res.destroy()
       return
     }
-    // ffmpeg died before producing any output at all — surface a real error.
+    // ffmpeg died before producing any output at all: the other way of doing it, if
+    // there is one, or a real error.
+    if (code !== 0 && otherwise && !res.headersSent && !res.destroyed) {
+      console.warn(`[vicio] ${stderr.trim().split("\n")[0].slice(0, 160)}`)
+      pipeFfmpeg(res, otherwise(), contentType, { lowPriority })
+      return
+    }
     if (!res.headersSent && !res.writableEnded) {
       res.statusCode = code === 0 ? 200 : 500
       res.setHeader("Content-Type", code === 0 ? contentType : "text/plain")
@@ -1130,69 +1216,62 @@ function pipeFfmpeg(res, args, contentType, { lowPriority = false } = {}) {
 //     composition shift by hand (ffmpeg's `setts`) made it WORSE, by 40-80ms, and
 //     `ffprobe` on the output is misleading here (it applies the MP4 edit list, which
 //     browsers treat differently) — verify changes to these flags in a browser.
-//   - Copying can only cut on a keyframe, and ffmpeg lands on the first one AFTER the
-//     requested time. Starting a few seconds early guarantees a keyframe at or before
+//   - Copying can only cut on a keyframe. With an index (Matroska, MP4) ffmpeg takes the
+//     one at or before the requested time; without one (MPEG-TS, AVI…) it lands on the
+//     first one AFTER it. Starting a few seconds early guarantees a keyframe at or before
 //     the point the viewer asked for; the player starts playback at the real target.
 const REMUX_PREROLL_S = 4
-async function streamRemux(res, filePath, startSeconds, audioIndex) {
+const INDEXED_CONTAINER = /\.(mkv|webm|mp4|m4v|mov)$/i
+/**
+ * `quality`: one of the player's (src/lib/stream-quality.mjs), or "" for whatever the browser
+ * needs. `exact`: it joins what the player already has, so nothing from before.
+ */
+async function streamRemux(res, filePath, startSeconds, audioIndex, { quality = "", av1 = false, exact = false } = {}) {
   let plan
+  let card = null
+  let input
   try {
-    plan = await getStreamPlan(filePath)
+    ;[plan, card, input] = await Promise.all([getStreamPlan(filePath), hardware(), partialInput(filePath)])
   } catch (err) {
     res.statusCode = 500
     res.end(String(err))
     return
   }
-  const copy = plan.videoMode === "copy"
-  const seekTo = Math.max(0, startSeconds - (copy ? REMUX_PREROLL_S : 0))
+  const copy = plan.videoMode === "copy" && (quality === "" || quality === SOURCE)
+  const seekTo = Math.max(0, startSeconds - (copy && !exact && !INDEXED_CONTAINER.test(filePath) ? REMUX_PREROLL_S : 0))
   const withAudio = audioIndex >= 0 && audioIndex < plan.audioCount
 
-  const args = [
-    "-hide_banner", "-loglevel", "error", "-nostdin",
-    "-err_detect", "ignore_err",
-    "-fflags", "+genpts",
-    ...(seekTo > 0 ? ["-ss", seekTo.toFixed(3)] : []),
-    "-copyts",
-    "-i", filePath,
-    "-map", "0:v:0",
-    ...(withAudio ? ["-map", `0:a:${audioIndex}`] : []),
-    "-sn", "-dn",
-  ]
-
-  if (copy) {
-    args.push("-c:v", "copy")
-  } else {
-    const filters = []
-    if (plan.video && plan.video.fieldOrder && plan.video.fieldOrder !== "progressive" && plan.video.fieldOrder !== "unknown") {
-      filters.push("yadif=mode=0:deint=all")
-    }
-    // Never ship more than 1080p to a browser tab; keeps the encode realtime.
-    filters.push("scale='min(1920,iw)':-2:flags=bicubic", "format=yuv420p")
-    args.push(
-      "-vf", filters.join(","),
-      "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-      // No B-frames: pts == dts, so the muxer applies no composition shift, and
-      // fragments can be cut cleanly every GOP.
-      "-bf", "0", "-g", "48", "-keyint_min", "48", "-sc_threshold", "0",
-      "-profile:v", "high", "-level:v", "4.1",
-    )
+  const commandFor = (withCard) => {
+    const convert = copy ? null : convertArgs({ video: plan.video, quality, av1: av1 && Boolean(withCard?.av1), card: withCard })
+    return [
+      "-hide_banner", "-loglevel", "error", "-nostdin",
+      "-err_detect", "ignore_err",
+      "-fflags", "+genpts",
+      ...(convert?.input ?? []),
+      ...(seekTo > 0 ? ["-ss", seekTo.toFixed(3)] : []),
+      "-copyts",
+      ...input,
+      "-map", "0:v:0",
+      ...(withAudio ? ["-map", `0:a:${audioIndex}`] : []),
+      "-sn", "-dn",
+      ...(convert?.output ?? ["-c:v", "copy"]),
+      ...(withAudio ? ["-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", `${convert?.audioKbps ?? 192}k`] : []),
+      // No edit list: the timeline is then just tfdt + per-sample composition offsets,
+      // which every browser reads the same way (see the timing note above).
+      "-use_editlist", "0",
+      "-avoid_negative_ts", "disabled",
+      "-max_muxing_queue_size", "4096",
+      // A piece every half second, not only every keyframe: those of a film can be ten
+      // seconds apart, and the player can't use a piece until it has all of it.
+      "-frag_duration", "500000",
+      "-movflags", "+frag_keyframe+empty_moov+default_base_moof+frag_discont+negative_cts_offsets",
+      "-f", "mp4",
+      "pipe:1",
+    ]
   }
-
-  if (withAudio) {
-    args.push("-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k")
-  }
-
-  args.push(
-    // No edit list: the timeline is then just tfdt + per-sample composition offsets,
-    // which every browser reads the same way (see the timing note above).
-    "-use_editlist", "0",
-    "-avoid_negative_ts", "disabled",
-    "-max_muxing_queue_size", "4096",
-    "-movflags", "+frag_keyframe+empty_moov+default_base_moof+frag_discont+negative_cts_offsets",
-    "-f", "mp4",
-    "pipe:1",
-  )
-  pipeFfmpeg(res, args, "video/mp4")
+  // The card refusing one file (or being busy) isn't the end: the processor does it.
+  const onCard = !copy && (card.h264 || card.av1)
+  pipeFfmpeg(res, commandFor(onCard ? card : null), "video/mp4", { otherwise: onCard ? () => commandFor(null) : null })
 }
 
 async function readCached(cachePath) {
@@ -1259,39 +1338,52 @@ async function serveSubtitle(res, filePath, subtitleIndex) {
 // Timestamps stay absolute (-copyts), so window lines slot into the same timeline.
 const fullSubtitleJobs = new Map()
 
-function sendAss(res, body, complete) {
+function sendAssHeaders(res, complete) {
   res.statusCode = 200
   res.setHeader("Content-Type", "text/x-ssa; charset=utf-8")
   res.setHeader("Cache-Control", "no-store")
   // Tells the client whether this is the whole track or just the requested stretch.
   res.setHeader("X-Subtitle-Complete", complete ? "1" : "0")
-  res.end(body)
+  if (takesGzip(res)) res.setHeader("Content-Encoding", "gzip")
 }
 
-async function subtitleCodec(filePath, subtitleIndex) {
+// Text, and a karaoke's repeats itself a lot: 51 MB go in 3.
+const takesGzip = (res) => /\bgzip\b/.test(res.req?.headers["accept-encoding"] ?? "")
+const gzipBytes = promisify(gzip)
+
+async function sendAss(res, body, complete) {
+  const bytes = takesGzip(res) ? await gzipBytes(body, { level: 3 }) : body
+  sendAssHeaders(res, complete)
+  res.end(bytes)
+}
+
+async function subtitleTrack(filePath, subtitleIndex) {
   const info = await probeTracks(filePath).catch(() => null)
-  return info?.subtitleTracks.find((track) => track.index === subtitleIndex)?.codec || ""
+  const track = info?.subtitleTracks.find((one) => one.index === subtitleIndex)
+  return { codec: track?.codec || "", language: track?.language || "" }
 }
 
 async function extractFullSubtitle(filePath, subtitleIndex, cachePath) {
   const key = cachePath
   if (fullSubtitleJobs.has(key)) return fullSubtitleJobs.get(key)
   const job = (async () => {
-    // A background prewarm pass for this file is already reading it end to end and
-    // writing every text track, this one included — wait for it rather than start a
-    // second full read of the same (slow) disk in parallel.
-    await awaitPrewarm(filePath)
+    // Getting one track means reading the whole film, and the same reading gets them all:
+    // the background pass, now if it hadn't started, rather than a second one beside it.
+    const info = await probeTracks(filePath).catch(() => null)
+    await prewarmSubtitles(filePath, info?.subtitleTracks.filter((track) => track.format !== "pgs"), 0).catch(() => {})
     const cached = await readCached(cachePath)
     if (cached) return cached
-    const codec = await subtitleCodec(filePath, subtitleIndex)
-    const ass = await runCapture("ffmpeg", [
+    const { codec } = await subtitleTrack(filePath, subtitleIndex)
+    const { input, fed } = wholePassInput(filePath, RAW_TEXT)
+    const ass = await takeTurn(filePath, () => runCapture("ffmpeg", [
       "-hide_banner", "-loglevel", "error",
-      "-i", filePath,
+      ...input,
       "-map", `0:s:${subtitleIndex}`,
       ...assCodecArgs(codec),
       "-f", "ass",
       "pipe:1",
-    ])
+    ], { aheadFor: filePath, fed }))
+    if (!ass) throw new Error("Nobody is watching it any more")
     await writeFile(`${cachePath}.full.tmp`, ass).catch(() => {})
     await rename(`${cachePath}.full.tmp`, cachePath).catch(() => {})
     return ass
@@ -1301,32 +1393,92 @@ async function extractFullSubtitle(filePath, subtitleIndex, cachePath) {
   return job
 }
 
-async function serveSubtitleRaw(res, filePath, subtitleIndex, window = null) {
+/** A line can be in the file a little after the picture it goes with. */
+const SUBTITLE_LATE_S = 2
+
+// The lines of a stretch, sent as they are found: the first ones are at its very start,
+// and whoever just picked a language doesn't wait for the other two minutes to be read.
+async function streamSubtitleWindow(res, filePath, subtitleIndex, window) {
+  const [{ codec, language }, input] = await Promise.all([subtitleTrack(filePath, subtitleIndex), partialInput(filePath, { ahead: true })])
+  if (res.destroyed) return
+  const child = trackChild(spawn("ffmpeg", [
+    "-hide_banner", "-loglevel", "error", "-nostdin",
+    ...RAW_TEXT,
+    "-ss", String(window.start),
+    "-copyts",
+    ...input,
+    // How far it has read, told by the picture: a track with a line here and there would
+    // otherwise have it look for the next one through half the film.
+    "-progress", "pipe:2", "-stats_period", "0.25",
+    "-map", "0:v:0", "-c", "copy", "-to", String(window.end + SUBTITLE_LATE_S), "-f", "null", "-",
+    "-map", `0:s:${subtitleIndex}`,
+    "-to", String(window.end),
+    ...assCodecArgs(codec),
+    // As they come: otherwise it waits for the lines before the stretch, which never do.
+    "-ignore_readorder", "1",
+    "-flush_packets", "1",
+    "-f", "ass",
+    "pipe:1",
+  ], { stdio: ["ignore", "pipe", "pipe"] }))
+  const stop = () => child.kill("SIGKILL")
+  res.once("close", stop)
+  let past = false
+  child.stderr.on("data", (told) => {
+    const reached = /out_time_us=(\d+)/.exec(told.toString())
+    if (past || !reached || Number(reached[1]) / 1e6 < window.end + SUBTITLE_LATE_S - 1) return
+    past = true
+    stop()
+  })
+  const lines = child.stdout.pipe(utf8Lines(language))
+  // Each line on its way at once, not when there are enough to compress.
+  const out = takesGzip(res) ? lines.pipe(createGzip({ level: 3, flush: zlibConstants.Z_SYNC_FLUSH })) : lines
+  out.once("readable", () => {
+    if (!res.headersSent && !res.destroyed) sendAssHeaders(res, false)
+  })
+  out.pipe(res, { end: false })
+  child.on("error", () => res.destroy())
+  child.on("close", (code) => {
+    res.off("close", stop)
+    if (code === 0 || past) {
+      if (!res.headersSent) sendAssHeaders(res, false)
+      if (out.readableEnded) res.end()
+      else out.once("end", () => res.end())
+    } else if (res.headersSent) {
+      res.destroy()
+    } else {
+      res.statusCode = 500
+      res.end(`ffmpeg exited with ${code}`)
+    }
+  })
+}
+
+// Karaokes with a line per letter make tracks of up to 51 MB: too much for a phone or the
+// TV to take whole. Those go in stretches all along, for a player that knows (`inParts`).
+const WHOLE_TRACK_BYTES = 3 * 1024 * 1024
+
+async function serveSubtitleRaw(res, filePath, subtitleIndex, window = null, inParts = false) {
   await mkdir(CACHE_DIR, { recursive: true }).catch(() => {})
   const cachePath = subtitleCachePath(filePath, subtitleIndex, true)
   try {
+    const sendWhole = async (track) => {
+      const text = asUtf8(track, (await subtitleTrack(filePath, subtitleIndex)).language)
+      if (!inParts || text.length <= WHOLE_TRACK_BYTES) return sendAss(res, text, true)
+      if (window) return sendAss(res, linesBetween(text.toString(), window.start, window.end), false)
+      res.statusCode = 204
+      res.end()
+    }
     const cached = await readCached(cachePath)
     if (cached) {
-      sendAss(res, cached, true)
+      await sendWhole(cached)
       return
     }
+    // Only a player asks for these, and reading the whole track is reading the whole film.
+    watch(filePath, res)
     if (!window) {
-      sendAss(res, await extractFullSubtitle(filePath, subtitleIndex, cachePath), true)
+      await sendWhole(await extractFullSubtitle(filePath, subtitleIndex, cachePath))
       return
     }
-    const codec = await subtitleCodec(filePath, subtitleIndex)
-    const ass = await runCapture("ffmpeg", [
-      "-hide_banner", "-loglevel", "error",
-      "-ss", String(window.start),
-      "-copyts",
-      "-i", filePath,
-      "-map", `0:s:${subtitleIndex}`,
-      "-to", String(window.end),
-      ...assCodecArgs(codec),
-      "-f", "ass",
-      "pipe:1",
-    ])
-    sendAss(res, ass, false)
+    await streamSubtitleWindow(res, filePath, subtitleIndex, window)
   } catch (err) {
     res.statusCode = 500
     res.end(String(err))
@@ -1359,15 +1511,17 @@ function startPgsExtraction(filePath, indices) {
 
   const job = (async () => {
     await mkdir(CACHE_DIR, { recursive: true }).catch(() => {})
-    const args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", filePath]
+    const { input, fed } = wholePassInput(filePath)
+    const args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", ...input]
     for (const index of wanted) {
       args.push("-map", `0:s:${index}`, "-c:s", "copy", "-flush_packets", "1", "-f", "sup", `${pgsCachePath(filePath, index)}.tmp`)
     }
-    await new Promise((resolveRun) => {
-      const child = spawnLowPriority("ffmpeg", args, { stdio: ["ignore", "ignore", "ignore"] })
+    await takeTurn(filePath, () => new Promise((resolveRun) => {
+      const child = backgroundJob(filePath, spawnLowPriority("ffmpeg", args, { stdio: ["pipe", "ignore", "ignore"] }))
+      fed(child)
       child.on("error", () => resolveRun())
       child.on("close", (code) => resolveRun(code))
-    }).then(async (code) => {
+    })).then(async (code) => {
       for (const index of wanted) {
         const finalPath = pgsCachePath(filePath, index)
         if (code === 0) await rename(`${finalPath}.tmp`, finalPath).catch(() => {})
@@ -1434,7 +1588,13 @@ const subtitlePrewarmJobs = new Map()
 // cache in the background in a single demux pass, so by the time the viewer
 // picks one it's already on disk. mp4/mov_text extraction is fast, so this
 // mostly matters for MKVs, but it's harmless either way.
-async function prewarmSubtitles(filePath, subtitleTracks) {
+//
+// It waits for the film to have started: read at the same time, the first pictures and
+// sound of a file just opened fight with this pass for the disk. And it stops when the
+// film is left (watched-files.mjs); the next time it starts over.
+const PREWARM_DELAY_MS = 6000
+
+async function prewarmSubtitles(filePath, subtitleTracks, delay = PREWARM_DELAY_MS) {
   const tracks = (subtitleTracks || []).filter((track) => track && Number.isInteger(track.index))
   if (tracks.length === 0) return
   if (subtitlePrewarmJobs.has(filePath)) return subtitlePrewarmJobs.get(filePath)
@@ -1448,16 +1608,20 @@ async function prewarmSubtitles(filePath, subtitleTracks) {
       })
       .filter((entry) => !existsSync(entry.cachePath))
     if (pending.length === 0) return
+    await new Promise((done) => setTimeout(done, delay))
+    if (!isWatched(filePath)) return
 
     const extract = async (entries) => {
-      const args = ["-hide_banner", "-loglevel", "error", "-y", "-i", filePath]
+      const { input, fed } = wholePassInput(filePath, RAW_TEXT)
+      const args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", ...input]
       for (const entry of entries) {
         args.push("-map", `0:s:${entry.index}`)
         if (entry.raw) args.push(...assCodecArgs(entry.codec), "-f", "ass")
         else args.push("-f", "webvtt")
         args.push(`${entry.cachePath}.tmp`)
       }
-      await runCapture("ffmpeg", args, { lowPriority: true })
+      await takeTurn(filePath, () => runCapture("ffmpeg", args, { lowPriority: true, aheadFor: filePath, fed }))
+      if (!isWatched(filePath)) return
       for (const entry of entries) {
         await rename(`${entry.cachePath}.tmp`, entry.cachePath).catch(() => {})
       }
@@ -1472,6 +1636,10 @@ async function prewarmSubtitles(filePath, subtitleTracks) {
     }
     for (const entry of pending) {
       if (existsSync(entry.cachePath)) continue
+      if (!isWatched(filePath)) {
+        await rm(`${entry.cachePath}.tmp`, { force: true }).catch(() => {})
+        continue
+      }
       try {
         await extract([entry])
       } catch {
@@ -1669,6 +1837,7 @@ async function serveSubtitleFont(res, family) {
     const cached = await readCached(join(FONT_CACHE_DIR, `${key}${ext}`))
     if (cached) {
       res.statusCode = 200
+      res.setHeader("Cache-Control", "public, max-age=2592000")
       res.setHeader("Content-Type", FONT_MIME_TYPES[ext] || "font/ttf")
       res.end(cached)
       return
@@ -1692,6 +1861,7 @@ async function serveSubtitleFont(res, family) {
     const data = await readFile(out)
     await writeFile(join(FONT_CACHE_DIR, `${key}${ext}`), data).catch(() => {})
     res.statusCode = 200
+    res.setHeader("Cache-Control", "public, max-age=2592000")
     res.setHeader("Content-Type", FONT_MIME_TYPES[ext] || "font/ttf")
     res.end(data)
   } catch {
@@ -1714,7 +1884,7 @@ async function extractThumbnail(filePath, seconds, options) {
   const jpeg = await runCapture("ffmpeg", [
     "-hide_banner", "-loglevel", "error", "-nostdin",
     "-ss", String(seconds),
-    "-i", filePath,
+    ...(await partialInput(filePath)),
     "-frames:v", "1",
     "-q:v", "4",
     "-vf", `scale=${THUMBNAIL_WIDTH}:-2`,
@@ -1747,7 +1917,7 @@ async function serveThumbnail(res, filePath, seconds, { cachedOnly = false, lowP
     return
   }
   try {
-    const jpeg = await extractThumbnail(filePath, seconds, lowPriority ? { lowPriority: true } : undefined)
+    const jpeg = await extractThumbnail(filePath, seconds, { lowPriority, askedBy: res })
     await writeFile(cachePath, jpeg).catch(() => {})
     res.statusCode = 200
     res.setHeader("Content-Type", "image/jpeg")
@@ -1807,8 +1977,11 @@ async function pregenerateThumbnailsBySeeking(filePath, duration, interval, mark
   for (let second = 0; second < duration; second += interval) {
     const cachePath = thumbnailCachePathAt(filePath, second)
     if (existsSync(cachePath)) continue
+    if (!isWatched(filePath)) return // carries on from here the next time
     try {
-      await writeFile(cachePath, await extractThumbnail(filePath, second, { lowPriority: true }))
+      const jpeg = await takeTurn(filePath, () => extractThumbnail(filePath, second, { lowPriority: true, aheadFor: filePath }))
+      if (!jpeg) return
+      await writeFile(cachePath, jpeg)
       made++
     } catch {
       // A frame that can't be extracted just stays a cache miss (served live on hover).
@@ -1864,26 +2037,33 @@ async function pregenerateThumbnails(filePath, duration) {
         }
       }
 
-      const child = spawnLowPriority("ffmpeg", [
-        "-hide_banner", "-loglevel", "error", "-nostdin",
-        "-i", filePath,
-        "-vf", `fps=1/${interval},scale=${THUMBNAIL_WIDTH}:-2`,
-        "-q:v", "5",
-        join(tmpDir, "%06d.jpg"),
-      ], { stdio: ["ignore", "ignore", "ignore"] })
+      await new Promise((done) => setTimeout(done, THUMBNAIL_SEEK_START_DELAY_MS))
+      const { input, fed } = wholePassInput(filePath)
+      const pass = () => new Promise((resolvePass) => {
+        const child = backgroundJob(filePath, spawnLowPriority("ffmpeg", [
+          "-hide_banner", "-loglevel", "error", "-nostdin",
+          ...input,
+          "-vf", `fps=1/${interval},scale=${THUMBNAIL_WIDTH}:-2`,
+          "-q:v", "5",
+          join(tmpDir, "%06d.jpg"),
+        ], { stdio: ["pipe", "ignore", "ignore"] }))
+        fed(child)
+        const pollTimer = setInterval(promoteFinishedFrames, 500)
+        const finish = (ended) => {
+          clearInterval(pollTimer)
+          resolvePass(ended)
+        }
+        // Stopped halfway (the film was left): not done, so not marked as done.
+        child.on("close", (_code, signal) => finish(!signal))
+        child.on("error", () => finish(true))
+      })
 
-      const pollTimer = setInterval(promoteFinishedFrames, 500)
-
-      const finish = async () => {
-        clearInterval(pollTimer)
-        await promoteFinishedFrames() // every file is complete now — promote the last one too
-        await writeFile(markerPath, String(promoted.size)).catch(() => {})
-        await rm(tmpDir, { recursive: true, force: true }).catch(() => {})
-        thumbnailPregenJobs.delete(filePath)
-        resolveJob()
-      }
-      child.on("close", finish)
-      child.on("error", finish)
+      const ended = await takeTurn(filePath, pass)
+      await promoteFinishedFrames()
+      if (ended) await writeFile(markerPath, String(promoted.size)).catch(() => {})
+      await rm(tmpDir, { recursive: true, force: true }).catch(() => {})
+      thumbnailPregenJobs.delete(filePath)
+      resolveJob()
     })()
   })
 
@@ -2235,8 +2415,16 @@ export function localMediaDevPlugin() {
     name: "vicio-local-media-dev",
     apply: /** @type {"serve"} */ ("serve"), // dev server only — never included in `astro build`
     configureServer(server) {
+      server.middlewares.use((req, _res, next) => {
+        if (!own.port && !req.socket.encrypted) own.port = req.socket.localPort
+        own.folder = baseDir ?? ""
+        next()
+      })
+      // Asked now so the first film to convert doesn't wait for the answer.
+      hardware().catch(() => {})
       // VICIO Cast (phone ↔ TV sessions) on the dev server too; tv-server.mjs hooks it itself.
       attachCastHub(server.httpServer)
+      if (baseDir && existsSync(baseDir)) currentLibrary(baseDir).then((library) => learnLibrary(baseDir, library), () => {})
       // Languages of the whole library, found in the background (see scanLibraryLanguages).
       setTimeout(() => {
         if (baseDir && existsSync(baseDir)) scanLibraryLanguages(baseDir).catch(() => {})
@@ -2261,6 +2449,7 @@ export function localMediaDevPlugin() {
         }
         try {
           const { text, version } = await currentLibrary(baseDir)
+          learnLibrary(baseDir, { text, version })
           res.setHeader("Cache-Control", "no-store")
           res.setHeader("X-Vicio-Library", version)
           // `since`: only if it isn't the one the page already has.
@@ -2274,6 +2463,16 @@ export function localMediaDevPlugin() {
         } catch (err) {
           sendJson(res, 500, { movies: [], series: [], animeMovies: [], animeSeries: [], error: String(err) })
         }
+      })
+
+      // How fast the connection is (src/lib/network.ts): bytes that come from no disk.
+      server.middlewares.use((req, res, next) => {
+        if (req.url?.split("?")[0] !== NETWORK_API_PATH) return next()
+        networkBytes ??= randomBytes(NETWORK_BYTES)
+        res.setHeader("Content-Type", "application/octet-stream")
+        res.setHeader("Cache-Control", "no-store")
+        res.setHeader("Content-Length", networkBytes.length)
+        res.end(networkBytes)
       })
 
       server.middlewares.use(async (req, res, next) => {
@@ -2348,7 +2547,7 @@ export function localMediaDevPlugin() {
         const window = url.searchParams.has("start") && Number.isFinite(start) && Number.isFinite(end) && end > start
           ? { start: Math.max(0, start), end }
           : null
-        await serveSubtitleRaw(res, filePath, Number(streamParam), window)
+        await serveSubtitleRaw(res, filePath, Number(streamParam), window, url.searchParams.get("parts") === "1")
       })
 
       server.middlewares.use(async (req, res, next) => {
@@ -2430,7 +2629,15 @@ export function localMediaDevPlugin() {
         // Fire-and-forget: the client doesn't wait for the whole file to be
         // warmed, just needs the pass kicked off as early as possible (ideally
         // while the episode is still loading, well ahead of any scrubbing).
+        watch(filePath)
         pregenerateThumbnails(filePath, duration).catch(() => {})
+        // The player had the file's facts already (asked for from the title's page, which
+        // starts nothing): its subtitles are read ahead from here instead.
+        if (url.searchParams.get("subtitles") === "1") {
+          probeTracks(filePath)
+            .then((info) => prewarmSubtitles(filePath, info.subtitleTracks.filter((track) => track.format !== "pgs")))
+            .catch(() => {})
+        }
         res.statusCode = 202
         res.end()
       })
@@ -2447,7 +2654,8 @@ export function localMediaDevPlugin() {
           return
         }
         const startSeconds = Number(url.searchParams.get("start")) || 0
-        streamAudioOnly(res, filePath, Number(trackParam), startSeconds)
+        watch(filePath, res)
+        await streamAudioOnly(res, filePath, Number(trackParam), startSeconds)
       })
 
       server.middlewares.use(async (req, res, next) => {
@@ -2491,7 +2699,12 @@ export function localMediaDevPlugin() {
         const startSeconds = Math.max(0, Number(url.searchParams.get("start")) || 0)
         const audioParam = url.searchParams.get("audio")
         const audioIndex = audioParam === null || Number.isNaN(Number(audioParam)) ? 0 : Number(audioParam)
-        await streamRemux(res, filePath, startSeconds, audioIndex)
+        watch(filePath, res)
+        await streamRemux(res, filePath, startSeconds, audioIndex, {
+          quality: url.searchParams.get("quality") ?? "",
+          av1: url.searchParams.get("av1") === "1",
+          exact: url.searchParams.get("exact") === "1",
+        })
       })
 
       server.middlewares.use(async (req, res, next) => {
@@ -2534,7 +2747,9 @@ export function localMediaDevPlugin() {
           res.end("Invalid path")
           return
         }
+        watch(filePath, res)
         if (url.searchParams.has("fast") && (await streamFastMp4(req, res, filePath).catch(() => false))) return
+        if (url.searchParams.has("lean") && (await streamLean(req, res, filePath).catch(() => false))) return
         if (!res.headersSent) streamVideo(req, res, filePath)
       })
     },
