@@ -40,10 +40,25 @@ class ServerFinder(private val context: Context) {
 
     fun find(done: (String?) -> Unit) {
         Thread {
-            val found = prefs.getString(KEY_SERVER, null)?.takeIf(::isVicio) ?: scan()
+            // (The app may be closed meanwhile: shutdown() leaves the scan without its threads.)
+            val found = runCatching { prefs.getString(KEY_SERVER, null)?.let(::askPatiently) ?: scan() }.getOrNull()
             if (found != null) prefs.edit().putString(KEY_SERVER, found).apply()
             main.post { done(found) }
         }.start()
+    }
+
+    /**
+     * [saved] if it's VICIO. A PC that takes the connection and doesn't answer is there and
+     * busy — just switched on, it gets the library's artwork ready — so it's worth waiting
+     * for; without anyone at the door there is nothing to wait for.
+     */
+    private fun askPatiently(saved: String): String? {
+        val url = runCatching { URL(saved) }.getOrNull() ?: return null
+        val limit = System.currentTimeMillis() + BUSY_BUDGET_MS
+        do {
+            if (isVicio(saved)) return saved
+        } while (System.currentTimeMillis() < limit && portOpen(url.host, url.port))
+        return null
     }
 
     private fun scan(): String? {
@@ -105,5 +120,6 @@ class ServerFinder(private val context: Context) {
         val PORTS = listOf(4321, 4322)
         const val CONNECT_TIMEOUT_MS = 400
         const val SCAN_BUDGET_MS = 4000L
+        const val BUSY_BUDGET_MS = 25_000L
     }
 }

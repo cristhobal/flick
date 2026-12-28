@@ -269,7 +269,10 @@ class MainActivity : ComponentActivity() {
     /** The remote can't reach the app under the opening: an OK would press Play. */
     @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val opening = opening ?: return super.dispatchKeyEvent(event)
+        val opening = opening ?: run {
+            if (server == null) bundledKeys++
+            return super.dispatchKeyEvent(event)
+        }
         if (event.keyCode == KeyEvent.KEYCODE_BACK) {
             if (event.action == KeyEvent.ACTION_UP) finish()
             return true
@@ -283,7 +286,9 @@ class MainActivity : ComponentActivity() {
         super.onRestart()
         // Back from the background on the bundled UI: the PC may be up now.
         if (server == null && ::webView.isInitialized) {
-            servers.findSaved { found -> if (found != null) loadServer(found) }
+            servers.findSaved { found ->
+                if (found != null) loadServer(found) else main.postDelayed(lookAgain, LOOK_AGAIN_MS)
+            }
         }
     }
 
@@ -322,6 +327,26 @@ class MainActivity : ComponentActivity() {
         }, HYDRATION, android.os.SystemClock.uptimeMillis() + HYDRATION_TIMEOUT_MS)
     }
 
+    /**
+     * On the bundled UI the PC is still looked for: it may be starting. It takes over (also
+     * under the opening) only if the remote hasn't been touched, not to change the page
+     * under whoever is using it.
+     */
+    private var bundledKeys = 0
+    private val lookAgain = object : Runnable {
+        override fun run() {
+            if (server != null || bundledKeys > 0 || isDestroyed) return
+            val answer = { found: String? ->
+                if (server == null && bundledKeys == 0 && !isDestroyed) {
+                    if (found == null) main.postDelayed(this, LOOK_AGAIN_MS)
+                    else loadServer(found)
+                }
+            }
+            // Where it was: one request. The whole network only if it has never been found.
+            if (servers.last() != null) servers.findSaved(answer) else servers.find(answer)
+        }
+    }
+
     private fun loadServer(url: String) {
         if (isFinishing || isDestroyed) return
         Log.i(TAG, "using VICIO server $url")
@@ -334,7 +359,10 @@ class MainActivity : ComponentActivity() {
         if (isFinishing || isDestroyed) return
         server = null
         hydrationRetries = 1
+        bundledKeys = 0
         webView.loadUrl(BundledUiHandler.ORIGIN)
+        main.removeCallbacks(lookAgain)
+        main.postDelayed(lookAgain, LOOK_AGAIN_MS)
     }
 
     private fun exitFullscreen() {
@@ -358,6 +386,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        main.removeCallbacks(lookAgain) // onRestart looks again.
         super.onStop()
         // Leaving the app (Home, another app): don't keep playing behind it.
         if (::nativePlayer.isInitialized && nativePlayer.active) nativePlayer.pause()
@@ -562,6 +591,7 @@ class MainActivity : ComponentActivity() {
         private val HYDRATION = Any()
         /** The dev server compiles on demand; the box needs a few seconds. */
         private const val HYDRATION_TIMEOUT_MS = 12_000L
+        private const val LOOK_AGAIN_MS = 5_000L
 
         /** IPv4 address of this device on the home network, if any. */
         fun localAddress(context: Context): Inet4Address? {
