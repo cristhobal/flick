@@ -42,8 +42,8 @@ export default function MovieCarousel({
   }
 
   return (
-    <section className="content-container group/row relative">
-      <div ref={reveal} className="reveal mb-3 flex items-center justify-between sm:mb-4">
+    <section ref={reveal} className="reveal content-container group/row relative">
+      <div className="mb-3 flex items-center justify-between sm:mb-4">
         <h2 className="truncate text-base font-semibold tracking-tight text-white sm:text-lg md:text-xl">
           {title}
         </h2>

@@ -812,8 +812,8 @@ export default function MovieDetailPage({
         </section>
       )}
       {/* Screenshots - carousel */}
-      <section className="content-container group/row pb-8 sm:pb-10">
-        <h2 ref={reveal} className="reveal mb-4 text-lg font-semibold text-white">{t("details.screenshots")}</h2>
+      <section ref={reveal} className="reveal content-container group/row pb-8 sm:pb-10">
+        <h2 className="mb-4 text-lg font-semibold text-white">{t("details.screenshots")}</h2>
         <div className="relative">
           {screenshots.length === 0 ? (
             <div className="hide-scrollbar flex flex-nowrap gap-4 overflow-x-auto pb-2">
@@ -841,7 +841,7 @@ export default function MovieDetailPage({
                 {screenshots.map((path, index) => (
                   <ScreenshotLightbox key={`${path}-${index}`} screenshots={screenshots} initialIndex={index}>
                     <div className="w-[260px] shrink-0 snap-start sm:w-[320px] lg:w-[400px]">
-                      <div ref={reveal} className="reveal aspect-video overflow-hidden rounded-lg bg-neutral-800">
+                      <div className="aspect-video overflow-hidden rounded-lg bg-neutral-800">
                         <img
                           src={`${IMG_URL}/w1280${path}`}
                           alt={`Screenshot ${index + 1}`}
@@ -871,16 +871,12 @@ export default function MovieDetailPage({
           (filtered on fetch), so once loading finishes with none, skip the
           section entirely instead of showing an empty "Reparto" heading. */}
       {(cast.length > 0 || !castReady) && (
-      <section
-        className="content-container group/row pb-8 sm:pb-10"
-        style={{
-          opacity: cast.length > 0 && castReady ? 1 : cast.length > 0 ? 0 : 1,
-          transform: cast.length > 0 && castReady ? "translateY(0)" : cast.length > 0 ? "translateY(14px)" : "translateY(0)",
-          transition: "opacity 400ms cubic-bezier(0,0,0.2,1), transform 400ms cubic-bezier(0,0,0.2,1)",
-        }}
-      >
-        <h2 ref={reveal} className="reveal mb-4 text-lg font-semibold text-white">{t("details.cast")}</h2>
-        <div className="relative">
+      <section ref={reveal} className="reveal content-container group/row pb-8 sm:pb-10">
+        <h2 className="mb-4 text-lg font-semibold text-white">{t("details.cast")}</h2>
+        <div
+          className="relative"
+          style={{ opacity: cast.length > 0 && !castReady ? 0 : 1, transition: "opacity 400ms cubic-bezier(0,0,0.2,1)" }}
+        >
           {!castReady ? (
             <div className="hide-scrollbar flex flex-nowrap gap-4 overflow-x-auto pb-2">
               {Array.from({ length: 8 }).map((_, i) => (
@@ -927,7 +923,7 @@ export default function MovieDetailPage({
 
       {/* Related */}
       {related.length > 0 && (
-        <section className="content-container group/row pb-8 animate-fade-in sm:pb-10">
+        <section ref={reveal} className="reveal content-container group/row pb-8 sm:pb-10">
           <h2 className="mb-4 text-base font-semibold text-white sm:text-lg">
             {movie.type === "movie" ? t("details.related") : movie.type === "anime" ? t("details.similarAnime") : t("details.similarSeries")}
           </h2>

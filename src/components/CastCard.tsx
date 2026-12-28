@@ -6,7 +6,6 @@ import { isTV } from "@/lib/tv"
 import { Star, Calendar, MapPin, VenusAndMars, Film } from "lucide-react"
 import type { TMDbCast, TMDbPerson } from "@/lib/tmdb"
 import { aimAtActor } from "@/lib/library-ahead"
-import { useReveal } from "@/lib/reveal"
 import { fetchPersonDetails } from "@/lib/tmdb"
 import { IMG_URL } from "@/lib/tmdb"
 import { useI18n } from "@/i18n/I18nProvider"
@@ -28,7 +27,6 @@ export default function CastCard({ actor, index = 0, onActorClick }: CastCardPro
   const showTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined)
   const hideTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined)
   const cardRef = useRef<HTMLDivElement>(null)
-  useReveal(cardRef)
   const previewRef = useRef<HTMLDivElement>(null)
   const previewIdRef = useRef(`cast-preview-${actor.id}-${index}`)
   const resizeObserverRef = useRef<ResizeObserver | null>(null)
@@ -216,7 +214,7 @@ export default function CastCard({ actor, index = 0, onActorClick }: CastCardPro
         onMouseLeave={handleCardLeave}
         onPointerDown={() => void aimAtActor(actor.id, lang)}
         onClick={() => onActorClick?.(actor.id, actor.name)}
-        className="reveal w-28 shrink-0 snap-start cursor-pointer sm:w-32"
+        className="w-28 shrink-0 snap-start cursor-pointer sm:w-32"
       >
         <div className="mb-2 aspect-[2/3] overflow-hidden rounded-lg bg-neutral-800">
           {profileSrc ? (

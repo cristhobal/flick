@@ -289,9 +289,11 @@
   to   { opacity: 1; transform: translateY(0); }
 }
 
-@keyframes reveal {
-  from { opacity: 0; transform: translateY(28px); }
-  to   { opacity: 1; transform: none; }
+@keyframes reveal-fade {
+  from { opacity: 0; }
+}
+@keyframes reveal-rise {
+  from { transform: translateY(16px); }
 }
 
 @keyframes scale-in {
@@ -580,13 +582,19 @@
   .reveal {
     opacity: 0;
   }
-  .reveal[data-seen] {
-    animation: reveal 560ms cubic-bezier(0.16, 1, 0.3, 1) both;
-  }
-  .reveal[data-seen="done"],
+  .reveal[data-seen],
+  .reveal .reveal,
   [data-tv] .reveal {
     opacity: 1;
-    animation: none;
+  }
+  /* The light comes evenly and is there first; the movement settles after it. */
+  .reveal[data-seen="rise"] {
+    animation:
+      reveal-fade 380ms cubic-bezier(0.25, 0.1, 0.4, 1) backwards,
+      reveal-rise 640ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  }
+  .reveal[data-seen="fade"] {
+    animation: fade-in 240ms ease-out backwards;
   }
 
   /* Pop-in scale */
@@ -744,7 +752,9 @@
   * {
     scroll-behavior: auto !important;
   }
-  .reveal[data-seen]:not([data-seen="done"]),
+  .reveal[data-seen="rise"] {
+    animation: fade-in 240ms ease-out backwards;
+  }
   .animate-fade-up,
   .animate-scale-in,
   .animate-page-enter,
