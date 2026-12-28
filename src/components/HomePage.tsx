@@ -179,6 +179,8 @@ function buildViewAll(
 const PRELOAD_HOME_IMAGES = !import.meta.env.DEV
 /** …but not for longer than this: TMDB takes seconds over an image it hadn't at hand. */
 const ARTWORK_PATIENCE_MS = 1500
+/** The TV app without the PC: how long its opening waits for the library, once it's known. */
+const TV_ALONE_PATIENCE_MS = 6000
 /** The library changes in bursts (details coming in, files being copied). */
 const AHEAD_AFTER_MS = 400
 
@@ -773,7 +775,13 @@ export default function HomePage() {
       ActorPage.preload(),
     ]
     const heroes = scoredHeroCandidates.map(({ item }) => item)
-    Promise.allSettled([preloadTvLibrary({ movies: allMovies, heroes, lang }, reportVicioProgress), ...screens]).then(() => setTvLoaded(true))
+    const library = preloadTvLibrary({ movies: allMovies, heroes, lang }, reportVicioProgress)
+    // Without the PC it all comes from the internet, 45 s on the box: the opening waits for
+    // some of it and the rest arrives behind the home.
+    const enough = window.VicioTV?.source?.() === "app"
+      ? Promise.race([library, new Promise((resolve) => window.setTimeout(resolve, TV_ALONE_PATIENCE_MS))])
+      : library
+    Promise.allSettled([enough, ...screens]).then(() => setTvLoaded(true))
   }, [tv, loading, allMovies, scoredHeroCandidates, lang])
 
   // The TV home's rows. The same objects until something in them changes: TvHome draws
