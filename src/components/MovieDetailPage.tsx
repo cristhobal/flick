@@ -24,6 +24,7 @@ import {
   tmdbMediaType,
 } from "@/lib/data"
 import type { Movie } from "@/lib/data"
+import { reveal } from "@/lib/reveal"
 import { actorsAhead, artworkBudget, isHere } from "@/lib/library-ahead"
 import { fetchCreativeCredits, recallCreativeCredits, fetchTvEpisodeGroupSeasons, fetchTvSeasonEpisodes, fetchImages, IMG_URL } from "@/lib/tmdb"
 import type { TMDbCast, TMDbCreativeCredits, TMDbEpisodeGroupSeason } from "@/lib/tmdb"
@@ -733,8 +734,8 @@ export default function MovieDetailPage({
 
       {/* Episodes */}
       {((activeSeriesEpisodes && activeSeriesEpisodes.length > 0) || tmdbEpisodesLoading) && (
-        <section className="content-container pb-8 animate-fade-up sm:pb-10">
-          <div className="mb-4 flex items-center justify-between gap-4">
+        <section className="content-container pb-8 sm:pb-10">
+          <div ref={reveal} className="reveal mb-4 flex items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               <h2 className="text-lg font-semibold text-white">{t("details.episodes")}</h2>
               {hasMultipleSeasons && (
@@ -812,7 +813,7 @@ export default function MovieDetailPage({
       )}
       {/* Screenshots - carousel */}
       <section className="content-container group/row pb-8 sm:pb-10">
-        <h2 className="mb-4 text-lg font-semibold text-white">{t("details.screenshots")}</h2>
+        <h2 ref={reveal} className="reveal mb-4 text-lg font-semibold text-white">{t("details.screenshots")}</h2>
         <div className="relative">
           {screenshots.length === 0 ? (
             <div className="hide-scrollbar flex flex-nowrap gap-4 overflow-x-auto pb-2">
@@ -840,11 +841,11 @@ export default function MovieDetailPage({
                 {screenshots.map((path, index) => (
                   <ScreenshotLightbox key={`${path}-${index}`} screenshots={screenshots} initialIndex={index}>
                     <div className="w-[260px] shrink-0 snap-start sm:w-[320px] lg:w-[400px]">
-                      <div className="aspect-video overflow-hidden rounded-lg bg-neutral-800 transition-opacity hover:opacity-90">
+                      <div ref={reveal} className="reveal aspect-video overflow-hidden rounded-lg bg-neutral-800">
                         <img
                           src={`${IMG_URL}/w1280${path}`}
                           alt={`Screenshot ${index + 1}`}
-                          className="h-full w-full object-cover"
+                          className="h-full w-full object-cover transition-opacity hover:opacity-90"
                           loading="lazy"
                           decoding="async"
                         />
@@ -878,7 +879,7 @@ export default function MovieDetailPage({
           transition: "opacity 400ms cubic-bezier(0,0,0.2,1), transform 400ms cubic-bezier(0,0,0.2,1)",
         }}
       >
-        <h2 className="mb-4 text-lg font-semibold text-white">{t("details.cast")}</h2>
+        <h2 ref={reveal} className="reveal mb-4 text-lg font-semibold text-white">{t("details.cast")}</h2>
         <div className="relative">
           {!castReady ? (
             <div className="hide-scrollbar flex flex-nowrap gap-4 overflow-x-auto pb-2">

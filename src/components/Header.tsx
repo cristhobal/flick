@@ -88,13 +88,16 @@ export default function Header({
   ]
 
   return (
-    <header
-      className={`fixed top-0 right-0 left-0 z-40 transition-all duration-500 ${
-        isScrolled
-          ? "border-b border-white/5 bg-black/70 backdrop-blur-xl"
-          : "border-b border-transparent bg-transparent"
-      }`}
-    >
+    <header className="fixed top-0 right-0 left-0 z-40 border-b border-transparent">
+      {/* The frosted glass once the page is scrolled: one pane that comes and goes. Its blur
+          growing from nothing was a different blur every frame, and the graphics card had to
+          get each one ready: the page stopped for a third of a second as one began to scroll. */}
+      <div
+        aria-hidden
+        className={`header-glass pointer-events-none absolute inset-x-0 top-0 -bottom-px -z-10 border-b border-white/5 bg-black/70 backdrop-blur-xl transition-opacity duration-500 ${
+          isScrolled ? "opacity-100" : "opacity-0"
+        }`}
+      />
       <div className="content-container flex h-14 items-center gap-2 sm:h-16 sm:gap-4">
         {/* Logo */}
         <button

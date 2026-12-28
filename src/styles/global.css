@@ -279,9 +279,19 @@
   to   { opacity: 1; }
 }
 
+@keyframes fade-out {
+  from { opacity: 1; }
+  to   { opacity: 0; }
+}
+
 @keyframes fade-up {
   from { opacity: 0; transform: translateY(10px); }
   to   { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes reveal {
+  from { opacity: 0; transform: translateY(28px); }
+  to   { opacity: 1; transform: none; }
 }
 
 @keyframes scale-in {
@@ -566,6 +576,19 @@
     animation: fade-up 260ms var(--ease-decel) both;
   }
 
+  /* Comes in when it is scrolled to (src/lib/reveal.ts). The TV has its own motion. */
+  .reveal {
+    opacity: 0;
+  }
+  .reveal[data-seen] {
+    animation: reveal 560ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+  .reveal[data-seen="done"],
+  [data-tv] .reveal {
+    opacity: 1;
+    animation: none;
+  }
+
   /* Pop-in scale */
   .animate-scale-in {
     animation: scale-in 180ms var(--ease-decel) both;
@@ -713,14 +736,33 @@
   transition-delay: 0s;
 }
 
+/* A device that asks for less motion (its own setting, a battery saver, a remote desktop)
+   gets less, not none: things fade in where they are instead of moving in, and nothing
+   zooms or scrolls by itself. The short answers to a hand — a button, the volume bar —
+   stay. Everything cut to 1 ms, the page jumped from one state to the next. */
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 1ms !important;
-    animation-delay: 0ms !important;
-    transition-duration: 1ms !important;
+  * {
     scroll-behavior: auto !important;
+  }
+  .reveal[data-seen]:not([data-seen="done"]),
+  .animate-fade-up,
+  .animate-scale-in,
+  .animate-page-enter,
+  .animate-slide-down,
+  .animate-slide-in-right,
+  .animate-slide-from-right,
+  .hero-cinematic-enter,
+  .hero-content-enter {
+    animation-name: fade-in;
+  }
+  .animate-slide-up,
+  .hero-cinematic-exit,
+  .hero-content-exit {
+    animation-name: fade-out;
+  }
+  .animate-ken-burns,
+  .animate-pulse-glow {
+    animation: none;
   }
 }
 

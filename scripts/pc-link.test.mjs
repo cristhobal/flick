@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url"
 registerHooks({
   resolve(specifier, context, next) {
     if (specifier === "@/lib/tv") return { url: "data:text/javascript,export const isVicioApp = () => globalThis.__app", shortCircuit: true }
+    if (specifier === "@/lib/opening") return { url: "data:text/javascript,export const openingMark = () => globalThis.__mark ?? ''; export const releaseOpening = () => globalThis.__released++", shortCircuit: true }
     return next(specifier, context)
   },
   load(url, context, next) {
@@ -26,7 +27,7 @@ let page
 let loads = 0
 
 /** Opens the page at `url`; `pc` is what the PC answers ({ disk } or an Error). */
-async function open(url, { linked, pc = { disk: true }, accept = true, app = false, local = false, home, stored = {} } = {}) {
+async function open(url, { linked, pc = { disk: true }, accept = true, app = false, local = false, home, mark, stored = {} } = {}) {
   const target = new URL(url)
   const storage = new Map([...(linked ? [["vicio-pc", linked]] : []), ...Object.entries(stored)])
   page = { went: null, asked: [], confirms: [], storage, pc, listeners: {} }
@@ -42,6 +43,8 @@ async function open(url, { linked, pc = { disk: true }, accept = true, app = fal
   define("__env", { DEV: false, PUBLIC_VICIO_PC: home })
   define("__VICIO_LOCAL__", local)
   define("__app", app)
+  define("__mark", mark)
+  define("__released", 0)
   define("location", location)
   define("localStorage", {
     getItem: (key) => storage.get(key) ?? null,
@@ -231,4 +234,24 @@ test("sin disco, la página del PC pasa a la web en el mismo título", async () 
   assert.equal(page.went, null)
 
   assert.equal((await open(`https://${PC}/`, { local: true, app: true })).hasWebCatalog(), false)
+})
+
+test("la pantalla de carga sigue en la página que se queda, no empieza otra vez", async () => {
+  mock.timers.reset()
+  mock.timers.enable({ apis: ["setInterval", "setTimeout"] })
+  const start = async (...args) => {
+    ;(await open(...args)).startPcLink()
+    await settle()
+  }
+  const found = { "vicio-pc-found": "1" }
+  await start(`${WEB}/`, { home: PC, stored: found, mark: "vicio-intro=0,0,0" })
+  assert.equal(page.went, `https://${PC}/#vicio-intro=0,0,0`)
+  assert.equal(__released, 0) // se va: la V no llega a moverse aquí
+  await start(`${WEB}/`, { home: PC, stored: found, pc: { disk: false } })
+  assert.deepEqual([page.went, __released], [null, 1])
+  await start(`${WEB}/`)
+  assert.equal(__released, 1) // sin PC que buscar, parte de inmediato
+  const { openWebCatalog } = await open(`https://${PC}/`, { local: true, mark: "vicio-intro=5,900,0" })
+  await openWebCatalog()
+  assert.equal(page.went, `${WEB}/#pc=${PC}&back&vicio-intro=5,900,0`)
 })

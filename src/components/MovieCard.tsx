@@ -15,6 +15,7 @@ import {
   tmdbMediaType,
 } from "@/lib/data"
 import { aimAtTitle } from "@/lib/library-ahead"
+import { useReveal } from "@/lib/reveal"
 import { fetchDetailWithVideos } from "@/lib/tmdb"
 import { useScrollViewport } from "@/lib/scroll-container"
 import { useWatchState } from "@/lib/use-watch-state"
@@ -116,6 +117,7 @@ export default function MovieCard({
   const showTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined)
   const hideTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined)
   const cardRef = useRef<HTMLDivElement>(tvAnchor ?? null)
+  useReveal(cardRef)
   const previewIdRef = useRef(`preview-${movie.id}-${index}`)
   const synopsisRef = useRef<HTMLDivElement>(null)
   // The description's natural height has to be read off an inner box: the element that
@@ -451,10 +453,9 @@ export default function MovieCard({
     <>
       {!tvAnchor && <div
         ref={cardRef}
-        className="group/card cv-card animate-fade-up"
+        className="group/card cv-card reveal"
         onMouseEnter={handleCardEnter}
         onMouseLeave={handleCardLeave}
-        style={{ animationDelay: `${index * 50}ms` }}
       >
         {/* Poster with title/info overlaid at the bottom, inside the same frame. The scrim
             uses a literal rgba() gradient (not a theme token) so it never gets inverted

@@ -81,11 +81,9 @@ test("cuánto se baja según la conexión", () => {
 })
 
 test("la entrada espera lo que está a la vista; el resto y lo nuevo llegan solos, sin repetir", async () => {
-  const progress = []
   const library = [movie(11), movie(12), movie(13)]
-  await libraryAhead({ inSight: [library[0]], all: library, lang: "es" }, (done) => progress.push(done))
+  await libraryAhead({ inSight: [library[0]], all: library, lang: "es" })
   assert.deepEqual(titles[0], ["movie/11"])
-  assert.equal(progress.at(-1), 1)
   assert.ok(isHere(url("w1280", "/b11.jpg")))
   await settle()
   assert.deepEqual(titles, [["movie/11"], ["movie/12", "movie/13"]])

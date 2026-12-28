@@ -9,6 +9,7 @@ import { Check, Play, Star } from "lucide-react"
 import type { Movie } from "@/lib/data"
 import { useI18n } from "@/i18n/I18nProvider"
 import { translateGenre } from "@/i18n/translations"
+import { useReveal } from "@/lib/reveal"
 import { useWatchState } from "@/lib/use-watch-state"
 import { useScrollViewport } from "@/lib/scroll-container"
 import {
@@ -42,6 +43,7 @@ export default function EpisodeCard({
   const showTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined)
   const hideTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined)
   const cardRef = useRef<HTMLDivElement>(null)
+  useReveal(cardRef)
   const previewRef = useRef<HTMLDivElement>(null)
   const previewIdRef = useRef(`episode-preview-${episode.id}-${index}`)
   const resizeObserverRef = useRef<ResizeObserver | null>(null)
@@ -238,7 +240,7 @@ export default function EpisodeCard({
         ref={cardRef}
         // self-start: don't let the grid stretch this card to the tallest one in its
         // row — that (like the old fixed px height) left an empty band at the bottom.
-        className="self-start"
+        className="reveal self-start"
         onMouseEnter={handleCardEnter}
         onPointerEnter={() => aimedAt(episode.trailerUrl)}
         onFocus={() => aimedAt(episode.trailerUrl)}

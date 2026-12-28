@@ -109,9 +109,11 @@ export default function HeroSection({
 
       {/* Fallback gradient. Once the backdrop is up this is only colour grading, and on
           phones it stacks with three more dark layers over a full-width (not half-width)
-          scrim — at 60% the artwork was crushed to near-black, so mobile grades lighter. */}
+          scrim — at 60% the artwork was crushed to near-black, so mobile grades lighter.
+          (will-change: once faded it was drawn anew into the page, which held everything
+          back 0.2 s — in the middle of the opening's flight.) */}
       <div
-        className={`absolute inset-0 bg-gradient-to-b ${getGenreGradient(movie.genre)} transition-opacity duration-1000 ${
+        className={`absolute inset-0 bg-gradient-to-b ${getGenreGradient(movie.genre)} transition-opacity duration-1000 will-change-[opacity] ${
           imgLoaded ? "opacity-30 sm:opacity-60" : "opacity-100"
         }`}
       />
