@@ -146,7 +146,7 @@ function pump() {
 if (typeof document !== "undefined") document.addEventListener("visibilitychange", pump)
 
 /** Resolves when they are all in (or can't be). `now`: at once, the others wait. */
-function load(urls: string[], { now = false, onSettled }: { now?: boolean; onSettled?: () => void } = {}): Promise<void> {
+function load(urls: string[], { now = false }: { now?: boolean } = {}): Promise<void> {
   const wanted = urls.map((url) => {
     let entry = entries.get(url)
     if (!entry) {
@@ -167,7 +167,7 @@ function load(urls: string[], { now = false, onSettled }: { now?: boolean; onSet
     }
   }
   pump()
-  return Promise.all(wanted.map((entry) => entry.settled.then(onSettled))).then(() => {})
+  return Promise.all(wanted.map((entry) => entry.settled)).then(() => {})
 }
 
 /** While a film plays the connection is all for it, from the moment it's asked for. */
@@ -194,24 +194,17 @@ async function loadTexts(movies: Movie[], lang: Lang): Promise<void> {
 let turn = 0
 
 /**
- * Gets the library ready, telling how far what is in sight is (0–1). Resolves when that is
- * in; the rest follows by itself, the artwork of `soon` (the featured ones) before the
- * others'. Called again whenever the titles change (a film added to
- * the disk, another language): what is already here isn't asked for twice.
+ * Gets the library ready. Resolves when what is in sight is in; the rest follows by itself,
+ * the artwork of `soon` (the featured ones) before the others'. Called again whenever the
+ * titles change (a film added to the disk, another language): what is already here isn't
+ * asked for twice.
  */
-export function libraryAhead({ inSight, soon = [], all, lang }: { inSight: Movie[]; soon?: Movie[]; all: Movie[]; lang: Lang }, onProgress?: (done: number) => void): Promise<void> {
+export function libraryAhead({ inSight, soon = [], all, lang }: { inSight: Movie[]; soon?: Movie[]; all: Movie[]; lang: Lang }): Promise<void> {
   const mine = ++turn
   const budget = artworkBudget()
   const { first, rest } = orderTitles(inSight, all)
   const covers = budget === "texts" ? [] : some(first.flatMap((movie) => cover(movie, wide())))
-  // The texts count as much as a third of the images.
-  const textShare = Math.max(1, Math.round(covers.length / 3))
-  let done = 0
-  const step = (by = 1) => onProgress?.((done += by) / (covers.length + textShare))
-  const opening = Promise.all([
-    loadTexts(first, lang).then(() => step(textShare)),
-    load(covers, { onSettled: () => step() }),
-  ]).then(() => {})
+  const opening = Promise.all([loadTexts(first, lang), load(covers)]).then(() => {})
   void opening.then(async () => {
     const facesOf = (movies: Movie[]) => some(movies.flatMap((movie) => faces(recall(movie, lang)?.cast ?? [])))
     if (budget !== "texts") void load([...facesOf(first), ...some(soon.map((movie) => backdropUrl(movie.backdropPath))), ...some(all.map((movie) => posterUrl(movie.posterPath, "w342")))])

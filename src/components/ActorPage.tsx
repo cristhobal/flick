@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { Button } from "@/components/ui/button"
 import { ChevronLeft, Calendar, MapPin, Star } from "lucide-react"
 import { fetchPersonDetails, fetchPersonCombinedCredits, recallPerson, IMG_URL, type TMDbPerson, type TMDbPersonCredit } from "@/lib/tmdb"
+import { reveal } from "@/lib/reveal"
 import { isTV } from "@/lib/tv"
 import { useGrowing, useReached } from "@/lib/use-growing"
 import { useI18n } from "@/i18n/I18nProvider"
@@ -130,7 +131,8 @@ export default function ActorPage({ actorId, onBack, onCreditClick }: ActorPageP
                       key={`${credit.mediaType}-${credit.id}`}
                       onClick={() => onCreditClick(credit.mediaType, credit.id, credit.title)}
                       data-index={index}
-                      className="group cursor-pointer text-left"
+                      ref={reveal}
+                      className="reveal group cursor-pointer text-left"
                     >
                       <div className="relative aspect-[2/3] w-full overflow-hidden rounded-md bg-neutral-900 shadow-md ring-1 ring-white/10">
                         <img

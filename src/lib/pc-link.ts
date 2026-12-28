@@ -9,6 +9,7 @@
 // this public repository), or the one a browser was linked to with `#pc=<equipo>.<red>.ts.net`.
 // `#pc=off` stops a browser from looking for either. Outside the tailnet its name leads
 // nowhere, so any other visitor just gets the catalog.
+import { openingMark, releaseOpening } from "@/lib/opening"
 import { isVicioApp } from "@/lib/tv"
 
 const WEB_URL = (import.meta.env.PUBLIC_VICIO_WEB_URL as string | undefined) || "https://playvicio.vercel.app"
@@ -90,6 +91,12 @@ function takeLink(): { back: boolean } {
 
 /** On the website: looks for the linked PC now, when the viewer comes back and every so often. */
 export function startPcLink() {
+  lookForPc()
+  // The opening waits, still, while it isn't known: the page that stays is the one to run it.
+  void staying.then(releaseOpening)
+}
+
+function lookForPc() {
   if (import.meta.env.DEV || __VICIO_LOCAL__ || isVicioApp()) return
   const { back } = takeLink()
   if (!linkedPc()) return
@@ -118,7 +125,8 @@ export function startPcLink() {
       const { disk } = (await response.json()) as { disk?: boolean }
       rememberFound(disk === true)
       if (disk !== true || (opening ? watching() : busy())) return false
-      location.replace(`https://${host}${location.pathname}${location.search}`)
+      const mark = openingMark()
+      location.replace(`https://${host}${location.pathname}${location.search}${mark && `#${mark}`}`)
       return true
     } catch {
       // The PC is off, or this device isn't on the tailnet: the catalog, as always.
@@ -153,7 +161,7 @@ export async function openWebCatalog(): Promise<boolean> {
     return false
   }
   // It looks for this PC again from there, if the viewer came in through Tailscale.
-  const link = PC_HOST.test(location.hostname) ? `#pc=${location.hostname}&back` : ""
-  location.replace(WEB_URL + location.pathname + location.search + link)
+  const link = [PC_HOST.test(location.hostname) && `pc=${location.hostname}&back`, openingMark()].filter(Boolean).join("&")
+  location.replace(WEB_URL + location.pathname + location.search + (link && `#${link}`))
   return true
 }

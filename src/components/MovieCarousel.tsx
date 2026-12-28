@@ -7,6 +7,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react"
 import type { Movie } from "@/lib/data"
 import { useI18n } from "@/i18n/I18nProvider"
 import { useScrollState } from "@/hooks/useScrollState"
+import { reveal } from "@/lib/reveal"
 
 interface MovieCarouselProps {
   title: string
@@ -42,7 +43,7 @@ export default function MovieCarousel({
 
   return (
     <section className="content-container group/row relative">
-      <div className="mb-3 flex items-center justify-between sm:mb-4">
+      <div ref={reveal} className="reveal mb-3 flex items-center justify-between sm:mb-4">
         <h2 className="truncate text-base font-semibold tracking-tight text-white sm:text-lg md:text-xl">
           {title}
         </h2>

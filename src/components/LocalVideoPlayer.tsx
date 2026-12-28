@@ -3342,7 +3342,7 @@ export default function LocalVideoPlayer({
             onClick={() => skip(-SKIP_SECONDS)}
             aria-label={`-${SKIP_SECONDS}s`}
             className={cn(
-              "group/skip pointer-events-auto flex cursor-pointer items-center justify-center rounded-full bg-white/10 text-white/90 shadow-[0_8px_24px_rgba(0,0,0,0.4)] ring-1 ring-white/15 backdrop-blur-md transition-[transform,background-color,color] hover:scale-105 hover:bg-white/20 hover:text-white active:scale-95",
+              "group/skip pointer-events-auto flex cursor-pointer items-center justify-center rounded-full bg-white/10 text-white/90 shadow-[0_8px_24px_rgba(0,0,0,0.4)] ring-1 ring-white/15 backdrop-blur-md transition-[scale,background-color,color] duration-200 ease-out hover:scale-105 hover:bg-white/20 hover:text-white active:scale-95",
               compact ? "size-10" : "size-11 sm:size-12"
             )}
           >
@@ -3353,7 +3353,7 @@ export default function LocalVideoPlayer({
             onClick={togglePlay}
             aria-label="Play/Pause"
             className={cn(
-              "pointer-events-auto flex cursor-pointer items-center justify-center rounded-full bg-white/10 text-white shadow-[0_12px_36px_rgba(0,0,0,0.45)] ring-1 ring-white/15 backdrop-blur-md transition-[transform,background-color,color] hover:scale-105 hover:bg-white/20 active:scale-95",
+              "pointer-events-auto flex cursor-pointer items-center justify-center rounded-full bg-white/10 text-white shadow-[0_12px_36px_rgba(0,0,0,0.45)] ring-1 ring-white/15 backdrop-blur-md transition-[scale,background-color,color] duration-200 ease-out hover:scale-105 hover:bg-white/20 active:scale-95",
               compact ? "size-14" : "size-16 sm:size-20"
             )}
           >
@@ -3368,7 +3368,7 @@ export default function LocalVideoPlayer({
             onClick={() => skip(SKIP_SECONDS)}
             aria-label={`+${SKIP_SECONDS}s`}
             className={cn(
-              "group/skip pointer-events-auto flex cursor-pointer items-center justify-center rounded-full bg-white/10 text-white/90 shadow-[0_8px_24px_rgba(0,0,0,0.4)] ring-1 ring-white/15 backdrop-blur-md transition-[transform,background-color,color] hover:scale-105 hover:bg-white/20 hover:text-white active:scale-95",
+              "group/skip pointer-events-auto flex cursor-pointer items-center justify-center rounded-full bg-white/10 text-white/90 shadow-[0_8px_24px_rgba(0,0,0,0.4)] ring-1 ring-white/15 backdrop-blur-md transition-[scale,background-color,color] duration-200 ease-out hover:scale-105 hover:bg-white/20 hover:text-white active:scale-95",
               compact ? "size-10" : "size-11 sm:size-12"
             )}
           >
@@ -3563,7 +3563,7 @@ export default function LocalVideoPlayer({
         {/* A phone in portrait (< sm): play/pause and ±10 s are the big buttons over
             the picture and volume is the phone's own keys, so the bar keeps only what
             has no other place — and its buttons a little smaller, so all of them fit. */}
-        <div className="flex items-center gap-1 sm:gap-2 max-sm:gap-0.5 max-sm:[&_button]:size-8">
+        <div className="flex items-center gap-1 sm:gap-2 max-sm:gap-0.5 max-sm:[&_button]:size-8 [&_button>svg]:transition-transform [&_button>svg]:duration-200 [&_button:hover>svg]:scale-115 [&_button:active>svg]:scale-90!">
           <Button variant="ghost" size="icon" className="rounded-md text-white hover:bg-white/10 hover:text-white max-sm:hidden" onClick={togglePlay}>
             {playing ? <Pause className="size-4" fill="currentColor" /> : <Play className="size-4" fill="currentColor" />}
           </Button>
@@ -3615,8 +3615,8 @@ export default function LocalVideoPlayer({
             <Button variant="ghost" size="icon" className="rounded-md text-white hover:bg-white/10 hover:text-white" onClick={toggleMute}>
               <VolumeIcon muted={muted} volume={volume} className="size-4" />
             </Button>
-            {/* Hidden until hover — reveals a filled track (painted = current volume, left of the thumb) */}
-            <div className="hidden w-0 items-center overflow-hidden transition-[width] duration-200 ease-out group-hover/volume:w-[74px] sm:flex">
+            {/* Hidden until hover (or the keyboard gets there; and while it's dragged) — reveals a filled track (painted = current volume, left of the thumb) */}
+            <div className="hidden w-0 items-center overflow-hidden opacity-0 transition-[width,opacity] duration-300 ease-out group-hover/volume:w-[74px] group-hover/volume:opacity-100 group-active/volume:w-[74px] group-active/volume:opacity-100 group-has-[:focus-visible]/volume:w-[74px] group-has-[:focus-visible]/volume:opacity-100 sm:flex">
               <div className="relative mx-[5px] flex h-4 w-16 shrink-0 items-center">
                 <div className="relative h-1 w-full overflow-hidden rounded-full bg-white/25">
                   <div className="absolute inset-y-0 left-0 rounded-full bg-white" style={{ width: `${(muted ? 0 : volume) * 100}%` }} />
@@ -3818,7 +3818,7 @@ export default function LocalVideoPlayer({
             event.stopPropagation()
             seekTo(skipAction.to)
           }}
-          className="absolute bottom-16 right-3 z-30 flex cursor-pointer items-center gap-2 rounded-md bg-black/55 px-3.5 py-2 text-sm font-semibold text-white shadow-[0_8px_24px_rgba(0,0,0,0.4)] ring-1 ring-white/30 backdrop-blur-md transition-[background-color,color,transform] animate-scale-in hover:bg-white hover:text-black active:scale-95 sm:bottom-28 sm:right-6 sm:px-5 sm:py-2.5 sm:text-base max-sm:top-3 max-sm:bottom-auto max-sm:px-3 max-sm:py-1.5 max-sm:text-xs"
+          className="absolute bottom-16 right-3 z-30 flex cursor-pointer items-center gap-2 rounded-md bg-black/55 px-3.5 py-2 text-sm font-semibold text-white shadow-[0_8px_24px_rgba(0,0,0,0.4)] ring-1 ring-white/30 backdrop-blur-md transition-[background-color,color,scale,translate] animate-scale-in hover:bg-white hover:text-black active:scale-95 sm:bottom-28 sm:right-6 sm:px-5 sm:py-2.5 sm:text-base max-sm:top-3 max-sm:bottom-auto max-sm:px-3 max-sm:py-1.5 max-sm:text-xs"
         >
           {skipAction.label}
           <SkipForward className="size-4" fill="currentColor" />

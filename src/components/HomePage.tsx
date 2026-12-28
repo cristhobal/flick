@@ -19,6 +19,7 @@ import { useScrollViewport } from "@/lib/scroll-container"
 import { lazyWithReload } from "@/lib/lazy-with-reload"
 import { publishFeatured } from "@/lib/featured-sync"
 import { tvRemote } from "@/lib/remote/tv-remote"
+import { openingFull, openingOver } from "@/lib/opening"
 import { hasWebCatalog, openWebCatalog, whenStaying } from "@/lib/pc-link"
 import { reportVicioProgress, signalVicioReady, takeLaunchPath, whenResting } from "@/lib/tv"
 import { collectHomeImageUrls, collectTvHomeImageUrls, preloadImages, rowsInSight } from "@/lib/image-preload"
@@ -724,14 +725,16 @@ export default function HomePage() {
     const inSight = collectHomeImageUrls([hero], rowsInSight([continueRow, ...homeCategories]))
     void MovieDetailPage.preload().catch(() => {})
     const artwork = Promise.race([
-      Promise.all([preloadImages(inSight, undefined, controller.signal), aheadTitles && libraryAhead(aheadTitles, reportVicioProgress)]),
+      Promise.all([preloadImages(inSight, undefined, controller.signal), aheadTitles && libraryAhead(aheadTitles)]),
       new Promise((resolve) => window.setTimeout(resolve, ARTWORK_PATIENCE_MS)),
     ])
     Promise.all([artwork, whenStaying()])
       .catch(() => {})
-      .then(() => {
+      .then(() => (controller.signal.aborted ? undefined : openingFull()))
+      .then(async () => {
         if (controller.signal.aborted) return
         setImagesReady(true)
+        await openingOver()
         // The code of the other screens, behind it. The player's, got on the way to a film,
         // held its first picture back.
         for (const screen of [PlayerPage, ActorPage, SearchPage, CategoryPage, LibraryPage]) void screen.preload().catch(() => {})
@@ -743,8 +746,15 @@ export default function HomePage() {
   // it. Also when the page was opened on a title, with no opening to do it in.
   useEffect(() => {
     if (!aheadTitles || loading || error || !imagesReady) return
-    const timer = window.setTimeout(() => void libraryAhead(aheadTitles), AHEAD_AFTER_MS)
-    return () => window.clearTimeout(timer)
+    let timer = 0
+    let cancelled = false
+    void openingOver().then(() => {
+      if (!cancelled) timer = window.setTimeout(() => void libraryAhead(aheadTitles), AHEAD_AFTER_MS)
+    })
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
   }, [aheadTitles, loading, error, imagesReady])
   useEffect(() => holdLibraryAhead(view === "player"), [view])
 
