@@ -5,7 +5,7 @@ import { stillUrl, tmdbMediaType, type Movie } from "@/lib/data"
 import { fetchCreativeCredits, IMG_URL, type TMDbCreativeCredits } from "@/lib/tmdb"
 import type { Lang } from "@/i18n/translations"
 
-export const PAUSE_FACES = 5
+export const PAUSE_FACES = 4
 
 export const pauseFace = (path: string) => `${IMG_URL}/w185${path}`
 

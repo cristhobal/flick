@@ -1,12 +1,11 @@
 "use client"
 
-// What the player shows when it has been paused for a while: the whole screen, over the
-// frozen frame — what this is, where one is in it, who is on it and what comes next.
-// Everything is measured in hundredths of the player (--u), and what is read grows until it
-// has filled it (fill): a television, a phone or the player within its page alike.
-// global.css (.pause-screen) has the sizes.
+// What the player shows when it has been paused for a while, over the frozen frame: what
+// this is, who is on it and what comes next. It takes the whole player, whatever its size,
+// but leaves the picture its place: large enough to read from afar, no larger.
+// global.css (.pause-screen) has the sizes; fit() sees that everything is inside.
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
-import { Pause, Star } from "lucide-react"
+import { Star } from "lucide-react"
 
 import { useI18n } from "@/i18n/I18nProvider"
 import { backdropUrl, stillUrl, tmdbMediaType, type Movie } from "@/lib/data"
@@ -16,13 +15,12 @@ import { fetchCreativeCredits, recallCreativeCredits, type TMDbCreativeCredits }
 /** As long as .pause-screen takes to leave (global.css). */
 const LEAVE_MS = 240
 
-/** The title, in hundredths of the player: what it has at least, and at most. */
-const TITLE = { side: [12.5, 30], small: [12, 34], tall: [8, 17] } as const
-/** How much the rest may grow over its size in global.css. */
-const TEXT_MAX = 1.35
+/** The title, in times the text around it: on one line, or smaller on several. */
+const ONE_LINE = [2.5, 4] as const
+const SEVERAL_LINES = [1.6, 3] as const
 
 /** The largest between two sizes that passes (the smallest if none does). */
-function largest(from: number, to: number, passes: (size: number) => boolean): number {
+function largest([from, to]: readonly [number, number], passes: (size: number) => boolean): number {
   if (passes(to)) return to
   let low = from
   let high = to
@@ -35,29 +33,25 @@ function largest(from: number, to: number, passes: (size: number) => boolean): n
   return low
 }
 
-/** Text as large as the room there is: first what is read, then the title takes the rest. */
-function fill(screen: HTMLElement, unit: number, layout: ReturnType<typeof pauseLayout>) {
+/** The title as large as it may be, and everything inside: long texts make it all smaller. */
+function fit(screen: HTMLElement) {
   const body = screen.querySelector<HTMLElement>(".pause-body")!
   const title = screen.querySelector<HTMLElement>(".pause-title")!
-  const synopsis = screen.querySelector<HTMLElement>(".pause-synopsis")
-  const cutOff = (text: HTMLElement) => text.scrollHeight > text.clientHeight + parseFloat(getComputedStyle(text).fontSize) / 2
-  // (What overflows a grid runs over its padding first, and scrollHeight doesn't say.)
-  const last = body.lastElementChild as HTMLElement
+  const parts = [...body.children] as HTMLElement[]
   const bottom = body.clientHeight - parseFloat(getComputedStyle(body).paddingBottom) + 1
-  const fits = () => last.offsetTop + last.offsetHeight <= bottom && title.scrollWidth <= title.clientWidth + 1 && !cutOff(title)
-  const setTitle = (size: number) => screen.style.setProperty("--title", `${size * unit}px`)
+  const letter = () => parseFloat(getComputedStyle(title).fontSize)
+  // (What overflows a grid runs over its padding first, and scrollHeight doesn't say.)
+  const fits = () =>
+    parts.every((part) => part.offsetTop + part.offsetHeight <= bottom) &&
+    title.scrollWidth <= title.clientWidth + 1 && title.scrollHeight <= title.clientHeight + letter() / 2
+  const oneLine = () => title.clientHeight < letter() * 1.7
+  const setTitle = (size: number) => screen.style.setProperty("--title", String(size))
   const setText = (scale: number) => screen.style.setProperty("--k", String(scale))
-  const [least, most] = TITLE[layout]
 
   setText(1)
-  setTitle(least)
-  // A very long title, or a very long word.
-  const base = fits() ? least : largest(least / 2, least, (size) => { setTitle(size); return fits() })
-  // Whole, the synopsis is worth more than large; if it can't be, at least it's large.
-  const whole = () => fits() && !(synopsis && cutOff(synopsis))
-  largest(1, TEXT_MAX, (scale) => { setText(scale); return whole() })
-  if (!whole()) largest(0.7, 1.15, (scale) => { setText(scale); return fits() })
-  largest(base, most, (size) => { setTitle(size); return fits() })
+  largest(ONE_LINE, (size) => { setTitle(size); return fits() && oneLine() })
+  if (!oneLine() || !fits()) largest(SEVERAL_LINES, (size) => { setTitle(size); return fits() })
+  if (!fits()) largest([0.6, 1], (scale) => { setText(scale); return fits() })
 }
 
 function useCredits(media: Movie, open: boolean): TMDbCreativeCredits | null {
@@ -77,27 +71,11 @@ function useCredits(media: Movie, open: boolean): TMDbCreativeCredits | null {
 /** TMDB marks who only lends their voice, in English: "Akaza (voice)". */
 const roleOf = (character: string) => character?.replace(/\s*\((voice|uncredited)\)/gi, "").trim()
 
-/** When it would end if it went on now: it moves as long as it's paused. */
-function EndsAt({ seconds }: { seconds: number }) {
-  const { lang, t } = useI18n()
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 10_000)
-    return () => window.clearInterval(timer)
-  }, [])
-  const time = new Date(now + seconds * 1000).toLocaleTimeString(lang, { hour: "numeric", minute: "2-digit" })
-  return <span>{t("player.endsAt", { time })}</span>
-}
-
 export interface PauseScreenProps {
   open: boolean
   media: Movie
   title: string
   nextEpisode: Movie | null
-  time: number
-  duration: number
-  rate: number
-  formatTime: (seconds: number) => string
   size: { width: number; height: number }
   /** Within the page, not on the whole screen: the page's back button is on its corner. */
   inPage: boolean
@@ -116,7 +94,7 @@ export default function PauseScreen(props: PauseScreenProps) {
   return here ? <Screen {...props} /> : null
 }
 
-function Screen({ open, media, title, nextEpisode, time, duration, rate, formatTime, size, inPage, onTap }: PauseScreenProps) {
+function Screen({ open, media, title, nextEpisode, size, inPage, onTap }: PauseScreenProps) {
   const { t } = useI18n()
   const credits = useCredits(media, open)
 
@@ -140,21 +118,17 @@ function Screen({ open, media, title, nextEpisode, time, duration, rate, formatT
   const cast = pauseCast(credits).slice(0, nextEpisode ? 3 : undefined)
   const nextImage = nextEpisode && (stillUrl(nextEpisode.stillPath ?? null, "w300") ?? backdropUrl(nextEpisode.backdropPath, "w300"))
 
-  const timed = duration > 0
   const screenRef = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
-    if (screenRef.current) fill(screenRef.current, unit, layout)
-  }, [unit, layout, inPage, title, synopsis, madeBy, cast.length, timed, t])
-
-  const left = Math.max(0, duration - time)
-  const minutes = Math.max(1, Math.ceil(left / 60))
-  const leftLabel = minutes < 60 ? String(minutes) : `${Math.floor(minutes / 60)} h ${minutes % 60}`
+    if (screenRef.current) fit(screenRef.current)
+  }, [unit, layout, inPage, title, synopsis, madeBy, cast.length, t])
 
   return (
     <div
       ref={screenRef}
       data-player-pause-card
       data-player-surface
+      aria-label={t("player.paused")}
       data-state={open ? "open" : "leaving"}
       data-in-page={inPage || undefined}
       data-layout={layout}
@@ -228,24 +202,6 @@ function Screen({ open, media, title, nextEpisode, time, duration, rate, formatT
           </div>
         )}
 
-        {timed && (
-          <div className="pause-time">
-            <div className="pause-clock">
-              <p>
-                <Pause className="fill-current" aria-label={t("player.paused")} />
-                <strong>{formatTime(time)}</strong>
-                <span>/ {formatTime(duration)}</span>
-              </p>
-              <p>
-                <strong>{t("player.timeLeft", { minutes: leftLabel })}</strong>
-                <EndsAt seconds={left / (rate || 1)} />
-              </p>
-            </div>
-            <div className="pause-line">
-              <div style={{ width: `${Math.min(100, (time / duration) * 100)}%` }} />
-            </div>
-          </div>
-        )}
       </div>
     </div>
   )
