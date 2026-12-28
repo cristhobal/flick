@@ -3148,10 +3148,6 @@ export default function LocalVideoPlayer({
           media={media}
           title={title}
           nextEpisode={nextEpisode}
-          time={currentTime}
-          duration={duration}
-          rate={rate}
-          formatTime={formatTime}
           size={playerSize}
           inPage={!fullscreen && !pseudoFullscreen}
           onTap={(x) => handleSurfaceTap(x)}
