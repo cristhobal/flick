@@ -1,3 +1,4 @@
+import { languageName } from "@/i18n/language-names"
 export type Lang = "en" | "es" | "fr" | "hi" | "zh"
 
 export const TMDB_LOCALES: Record<Lang, string> = {
@@ -548,6 +549,8 @@ const LANGUAGE_CODES: Record<string, string> = {
 
 export function displayLanguage(value: string, lang: Lang): string {
   const code = LANGUAGE_CODES[value.trim().toLocaleLowerCase()] || value.trim().split("-")[0]
+  const known = languageName(code, lang)
+  if (known) return known
   try {
     return new Intl.DisplayNames([INTL_LOCALES[lang]], { type: "language" }).of(code) || value
   } catch {

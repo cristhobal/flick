@@ -27,6 +27,7 @@ interface VicioTVHost {
   deviceName?: () => string
   /** Artwork from the PC into the app's memory (Artwork.kt); told in __vicioArtwork. */
   loadArtwork?: (id: number, pathsJson: string, keep: boolean) => boolean
+  nativePrewarm?: (url: string) => void
 }
 
 declare global {
@@ -205,8 +206,11 @@ function candidatesIn(scope: Element, current?: Element | null, direction?: Dire
   const blocks = from && Array.from(document.querySelectorAll("[data-tv-stop]"))
   const at = blocks ? blocks.indexOf(from) : 0
   const near = blocks && new Set<Element | null>([null, ...blocks.slice(Math.max(0, at - (direction === "down" ? 0 : 2)), at + (direction === "up" ? 1 : 3))])
+  // Rows far from the viewer aren't laid out (TvHome): they have no place to measure. The
+  // next one that way usually is by now; pressing faster than that, it's shown here.
+  if (blocks && vertical) blocks[at + (direction === "down" ? 1 : -1)]?.removeAttribute("data-tv-far")
   for (const { element, stop } of onPage().controls) {
-    if (element === current || (near && !near.has(stop)) || (scope !== document.body && !scope.contains(element))) continue
+    if (element === current || (near && !near.has(stop)) || stop?.hasAttribute("data-tv-far") || (scope !== document.body && !scope.contains(element))) continue
     const inRail = element.classList.contains("tv-rail-item")
     // Up and down stay in the open rail: it covers the page's own controls.
     if (railOpen && vertical && !inRail) continue
@@ -466,6 +470,24 @@ function pressHalo(pressed: boolean) {
 let lastRect: DOMRect | null = null
 /** The focus is being moved by focusElement, which looks after the halo itself. */
 let moving = false
+/** From a poster to another: only tv.ts has anything to do. Going through every focus
+ *  handler of the page (React's: ~7 ms) was a third of what a press took. */
+let quiet = false
+
+/** Fired on what the remote got to, once the move is on screen (useReached). */
+export const TV_REACHED = "vicio:tv-reached"
+let reachedTimer = 0
+function tellReached(element: HTMLElement) {
+  cancelAnimationFrame(reachedTimer)
+  // The frame that shows the move, and then the one after: this one's work is done.
+  reachedTimer = requestAnimationFrame(() => {
+    reachedTimer = requestAnimationFrame(() => {
+      if (element.isConnected) element.dispatchEvent(new CustomEvent(TV_REACHED, { bubbles: true }))
+    })
+  })
+}
+
+const isPoster = (element: Element | null) => Boolean(element?.hasAttribute("data-tv-longpress") && element.closest("[data-tv-halo-host]"))
 
 export function focusElement(element: HTMLElement) {
   if (element.tabIndex < 0 && !element.hasAttribute("tabindex")) element.tabIndex = -1
@@ -473,10 +495,13 @@ export function focusElement(element: HTMLElement) {
   // work the page's styles out again on the spot.
   lastRect = element.getBoundingClientRect()
   const spot = haloSpot(element)
+  if (pressTarget && pressTarget !== element) endPress()
   reveal(element)
   moving = true
+  quiet = isPoster(element) && isPoster(document.activeElement)
   element.focus({ preventScroll: true })
-  moving = false
+  moving = quiet = false
+  tellReached(element)
   if (halo?.element === element) return
   dropHalo()
   if (spot && document.activeElement === element) raiseHalo(spot)
@@ -544,6 +569,12 @@ const LONG_PRESS_MS = 500
 /** Gap after a key-up that still counts as the same (auto-repeated) press. */
 const REPEAT_GAP_MS = 180
 
+/** This remote sends a held key as key-down/key-up pairs: found out as it happens. */
+let sendsPairs = false
+/** No finger presses again this soon after letting go. */
+const PAIR_GAP_MS = 60
+let clickedAt = -Infinity
+
 let pressTarget: HTMLElement | null = null
 let pressStart = 0
 let pressTimer: number | undefined
@@ -575,10 +606,11 @@ function armLongPress(target: HTMLElement, delay: number) {
 
 /**
  * Short OK clicks, held OK long-presses. Remotes auto-repeat a held key,
- * some as key-down/key-up pairs, so a key-up only clicks when no key-down
- * follows within REPEAT_GAP_MS; otherwise the hold keeps counting. The OS
- * only starts repeating after its own long-press timeout, so a repeat is a
- * long press.
+ * some as key-down/key-up pairs: with one of those a key-up only clicks when
+ * no key-down follows within REPEAT_GAP_MS; otherwise the hold keeps
+ * counting. With the rest, letting go clicks at once — that wait was most of
+ * what opening a title took. The OS only starts repeating after its own
+ * long-press timeout, so a repeat is a long press.
  */
 function pressDown(target: HTMLElement, repeat: boolean) {
   if (pressTarget !== target) {
@@ -617,10 +649,13 @@ function onKeyUp(event: KeyboardEvent) {
   window.clearTimeout(pressTimer)
   pressTimer = undefined
   window.clearTimeout(releaseTimer)
-  releaseTimer = window.setTimeout(() => {
+  const click = () => {
     endPress()
+    clickedAt = event.timeStamp
     target.click()
-  }, REPEAT_GAP_MS)
+  }
+  if (sendsPairs) releaseTimer = window.setTimeout(click, REPEAT_GAP_MS)
+  else click()
 }
 
 /** OK on a long-press control, seen before the page's own handlers. */
@@ -629,6 +664,13 @@ function onEnterCapture(event: KeyboardEvent) {
   if (suppressEnter) {
     // Still the press that opened a long-press layer: don't select in it.
     window.clearTimeout(suppressTimer)
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    return
+  }
+  if (!sendsPairs && event.timeStamp - clickedAt < PAIR_GAP_MS) {
+    // Still held: the rest of this press mustn't press what it opened.
+    sendsPairs = suppressEnter = true
     event.preventDefault()
     event.stopImmediatePropagation()
     return
@@ -707,6 +749,9 @@ export function installTV() {
   window.addEventListener("keydown", onEnterCapture, true)
   window.addEventListener("keyup", onKeyUp, true)
   window.addEventListener("keydown", onKeyDown)
+  for (const type of ["focus", "blur", "focusin", "focusout"]) {
+    window.addEventListener(type, (event) => quiet && event.stopImmediatePropagation(), true)
+  }
   window.__vicioTvBack = back
   watchPage()
   // A control removed under the focus (page change) leaves it on <body>;

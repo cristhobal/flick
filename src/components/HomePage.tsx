@@ -693,11 +693,12 @@ export default function HomePage() {
     if (!hero && scoredHeroCandidates.length > 0) return
     const continueRow = { title: "", items: continueWatchingItems.map(({ movie }) => movie) }
     if (tv) {
-      // The TV builds its home, under the opening, as soon as what it opens on is
-      // here: the hero, the posters in sight and TvHome's code. Everything else loads
-      // meanwhile (below).
+      // The TV builds its home, under the opening, while its artwork comes: the app
+      // hands each image to the page as soon as it's in (Artwork.kt), and the opening
+      // waits for all of them. Without the app, what it opens on loads first.
       const inSight = collectTvHomeImageUrls(hero, [continueRow, ...homeCategories])
-      Promise.all([loadArtwork(inSight).then(() => preloadImages(inSight, undefined, controller.signal)), import("@/components/TvHome")])
+      const artwork = window.VicioTV?.loadArtwork ? void loadArtwork(inSight) : preloadImages(inSight, undefined, controller.signal)
+      Promise.all([artwork, TvHome.preload()])
         .catch(() => {})
         .then(() => { if (!controller.signal.aborted) setImagesReady(true) })
       return () => controller.abort()
@@ -727,11 +728,11 @@ export default function HomePage() {
     if (!tv || !PRELOAD_HOME_IMAGES || loading || tvLoadingRef.current) return
     tvLoadingRef.current = true
     const screens = [
-      import("@/components/TvBrowse"),
-      import("@/components/SearchPage"),
-      import("@/components/MovieDetailPage"),
-      import("@/components/PlayerPage"),
-      import("@/components/ActorPage"),
+      TvBrowse.preload(),
+      SearchPage.preload(),
+      MovieDetailPage.preload(),
+      PlayerPage.preload(),
+      ActorPage.preload(),
     ]
     const heroes = scoredHeroCandidates.map(({ item }) => item)
     Promise.allSettled([preloadTvLibrary({ movies: allMovies, heroes, lang }, reportVicioProgress), ...screens]).then(() => setTvLoaded(true))

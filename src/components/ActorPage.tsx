@@ -1,11 +1,11 @@
 "use client"
 
-import { useEffect, useState, useSyncExternalStore } from "react"
+import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { Button } from "@/components/ui/button"
 import { ChevronLeft, Calendar, MapPin, Star } from "lucide-react"
 import { fetchPersonDetails, fetchPersonCombinedCredits, recallPerson, IMG_URL, type TMDbPerson, type TMDbPersonCredit } from "@/lib/tmdb"
 import { isTV } from "@/lib/tv"
-import { useGrowing } from "@/lib/use-growing"
+import { useGrowing, useReached } from "@/lib/use-growing"
 import { useI18n } from "@/i18n/I18nProvider"
 
 const noSubscribe = () => () => {}
@@ -27,6 +27,11 @@ export default function ActorPage({ actorId, onBack, onCreditClick }: ActorPageP
   const [loading, setLoading] = useState(!known)
   // TV: the titles in sight first, the others while the remote rests (rows of eight).
   const [grown, reach] = useGrowing(tv ? credits.length : 0, { first: 16, step: 8, ahead: 24, limit: 48 })
+  const gridRef = useRef<HTMLDivElement>(null)
+  useReached(gridRef, (element) => {
+    const cell = element.closest<HTMLElement>("[data-index]")
+    if (cell) reach(Number(cell.dataset.index))
+  })
 
   useEffect(() => {
     if (known?.person.id === actorId) return
@@ -119,12 +124,12 @@ export default function ActorPage({ actorId, onBack, onCreditClick }: ActorPageP
             {credits.length > 0 && (
               <section className="mt-10">
                 <h2 className="mb-4 text-lg font-semibold text-white">{t("details.filmography")}</h2>
-                <div className="grid grid-cols-3 items-start gap-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8">
+                <div ref={gridRef} className="grid grid-cols-3 items-start gap-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8">
                   {(tv ? credits.slice(0, grown) : credits).map((credit, index) => (
                     <button
                       key={`${credit.mediaType}-${credit.id}`}
                       onClick={() => onCreditClick(credit.mediaType, credit.id, credit.title)}
-                      onFocus={tv ? () => reach(index) : undefined}
+                      data-index={index}
                       className="group cursor-pointer text-left"
                     >
                       <div className="relative aspect-[2/3] w-full overflow-hidden rounded-md bg-neutral-900 shadow-md ring-1 ring-white/10">

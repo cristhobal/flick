@@ -94,6 +94,7 @@ import {
   type VideoFacts,
 } from "@/lib/native-video"
 import { playerLog } from "@/lib/player-log"
+import { localVideoInfo, nativePlayerUrl } from "@/lib/video-ahead"
 import { NATIVE_SUBTITLE_PREFIX, nativeSubtitleCodec } from "@/lib/native-subtitles"
 import { usePlaybackMetrics } from "@/lib/playback-metrics"
 
@@ -222,6 +223,9 @@ const START_SYNC_TOLERANCE_S = 0.25
 const START_SYNC_MAX_WAIT_MS = 10000
 // Parallel requests of the background preload of every scrub-bar frame (see thumbCacheRef).
 const THUMBNAIL_PRELOAD_CONCURRENCY = 3
+// The TV box: one at a time, and not until the film has been running for a moment. They
+// used to come in — over a hundred of them — while the first picture was being decoded.
+const TV_THUMBNAIL_DELAY_MS = 6000
 // How often "Continue Watching" progress gets persisted while playing —
 // frequent enough that a crash/force-quit doesn't lose much, infrequent
 // enough that it's just an occasional localStorage write, not one per
@@ -619,9 +623,12 @@ export default function LocalVideoPlayer({
     // The TV app's player reads text subtitles along with the picture: no need for the
     // server's background pass over the whole file (prewarm), which competes with
     // playback for the disk.
-    fetch(`/api/local-video-info?path=${encodeURIComponent(relPath)}${deviceCaps ? "&prewarm=0" : ""}`)
-      .then((res) => res.json())
-      .then((data: VideoInfo) => {
+    // It is usually here already, asked for from the title's page.
+    const answer = deviceCaps
+      ? localVideoInfo<VideoInfo>(relPath)
+      : fetch(`/api/local-video-info?path=${encodeURIComponent(relPath)}`).then((res) => res.json() as Promise<VideoInfo>)
+    answer
+      .then((data) => {
         if (cancelled) return
         setInfo(data)
         // Warm the whole scrub-bar thumbnail track now, while the episode is
@@ -1573,7 +1580,7 @@ export default function LocalVideoPlayer({
     // of waiting for its metadata to reach the page and a play() to come back across
     // the bridge. The autoplay effect above still runs on "loadedmetadata" (UI state,
     // resume point already at `openedAt`); its play() is then a no-op.
-    handle.load(src, opening.position, selectedAudioRef.current, nativeSubtitleRef.current, opening.autoplay)
+    handle.load(nativePlayerUrl(src), opening.position, selectedAudioRef.current, nativeSubtitleRef.current, opening.autoplay)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nativeMode, prefsResolved, src])
 
@@ -1675,13 +1682,19 @@ export default function LocalVideoPlayer({
     const runPool = async (buckets: number[], visit: (bucket: number) => Promise<void>) => {
       let next = 0
       await Promise.all(
-        Array.from({ length: THUMBNAIL_PRELOAD_CONCURRENCY }, async () => {
+        Array.from({ length: nativeMode ? 1 : THUMBNAIL_PRELOAD_CONCURRENCY }, async () => {
           while (next < buckets.length && !signal.aborted) await visit(buckets[next++])
         })
       )
     }
 
     void (async () => {
+      if (nativeMode) {
+        const video = videoRef.current
+        while (video && video.readyState < 3 && !signal.aborted) await new Promise((resolve) => window.setTimeout(resolve, 500))
+        await new Promise((resolve) => window.setTimeout(resolve, TV_THUMBNAIL_DELAY_MS))
+        if (signal.aborted) return
+      }
       const count = Math.ceil(info.duration / interval)
       // Coarse-to-fine order: every 64th bucket, then the 32nd ones not yet listed, ...
       const order: number[] = []
@@ -1706,7 +1719,7 @@ export default function LocalVideoPlayer({
         if (!(await loadFrame(bucket, true))) await loadFrame(bucket, false)
       })
     })()
-  }, [playing, relPath, info])
+  }, [playing, relPath, info, nativeMode])
 
   // A different file (or unmount): stop the preload and free its frames.
   useEffect(() => {

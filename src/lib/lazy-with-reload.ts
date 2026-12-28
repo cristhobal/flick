@@ -56,19 +56,34 @@ export function installPreloadErrorRecovery() {
   })
 }
 
+/**
+ * `lazy`, with that recovery and a `preload()`: gets the code ahead of its screen. Once
+ * it's in, the screen opens in one go — React.lazy on its own always shows the fallback
+ * first, even for code already in memory, and then keeps it up for up to 300 ms.
+ */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function lazyWithReload<T extends ComponentType<any>>(
   factory: () => Promise<{ default: T }>
 ) {
-  return lazy(async () => {
-    try {
-      return await factory()
-    } catch (err) {
-      if (canAutoReload()) {
-        reloadIfAllowed()
-        return new Promise<{ default: T }>(() => {}) // reload takes over before this matters
-      }
-      throw err
-    }
+  let loaded: { default: T } | null = null
+  const load = () => factory().then((module) => (loaded = module))
+  const component = lazy(() => {
+    const module = loaded
+    // React takes the answer right here when it comes at once.
+    if (module) return { then: (done: (value: { default: T }) => void) => done(module) } as unknown as Promise<{ default: T }>
+    return loadOrReload(load)
   })
+  return Object.assign(component, { preload: load })
+}
+
+async function loadOrReload<T>(load: () => Promise<T>): Promise<T> {
+  try {
+    return await load()
+  } catch (err) {
+    if (canAutoReload()) {
+      reloadIfAllowed()
+      return new Promise<T>(() => {}) // reload takes over before this matters
+    }
+    throw err
+  }
 }

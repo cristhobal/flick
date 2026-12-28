@@ -1,5 +1,8 @@
 // node --test scripts/artwork-pack.test.mjs
 import assert from "node:assert/strict"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { createServer } from "node:http"
 import { test } from "node:test"
 import { handleArtwork, parseImage } from "./artwork-pack.mjs"
@@ -21,8 +24,8 @@ function unpack(buffer) {
   return images
 }
 
-async function ask(body, { load, method = "POST", path = "/api/artwork" } = {}) {
-  const server = createServer((req, res) => handleArtwork(req, res, () => { res.statusCode = 404; res.end() }, load))
+async function ask(body, { load, method = "POST", path = "/api/artwork", list } = {}) {
+  const server = createServer((req, res) => handleArtwork(req, res, () => { res.statusCode = 404; res.end() }, load, list))
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))
   try {
     const response = await fetch(`http://127.0.0.1:${server.address().port}${path}`, { method, body })
@@ -71,4 +74,23 @@ test("anything else is refused", async () => {
   assert.equal((await ask('{"a":1}')).status, 400)
   assert.equal((await ask(undefined, { method: "GET" })).status, 405)
   assert.equal((await ask("[]", { path: "/api/other" })).status, 404)
+})
+
+test("?again is the list left before, and its images", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "artwork-"))
+  const list = join(dir, "last.json")
+  const load = async ({ path }) => Buffer.from(path)
+  try {
+    assert.equal((await ask(undefined, { path: "/api/artwork?again", load, list })).body.length, 2 + 4 + 2) // no list yet: "[]"
+    assert.equal((await ask(JSON.stringify([B, A, "/etc/passwd"]), { path: "/api/artwork?remember", load, list })).status, 204)
+    const { status, body } = await ask(undefined, { path: "/api/artwork?again", load, list })
+    assert.equal(status, 200)
+    const got = unpack(body)
+    assert.equal([...got.keys()][0], "")
+    assert.deepEqual(JSON.parse(got.get("").toString()), [B, A])
+    assert.equal(got.get(A).toString(), A)
+    assert.equal(got.get(B).toString(), B)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 })

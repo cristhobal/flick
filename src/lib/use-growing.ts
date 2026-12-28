@@ -1,5 +1,5 @@
-import { startTransition, useCallback, useEffect, useState } from "react"
-import { whenResting } from "@/lib/tv"
+import { startTransition, useCallback, useEffect, useRef, useState, type RefObject } from "react"
+import { TV_REACHED, whenResting } from "@/lib/tv"
 
 /**
  * TV: how many of `total` things to build now. The first screenful comes at once and
@@ -21,11 +21,31 @@ export function useGrowing(total: number, { first, step, ahead, limit = Infinity
   const reach = useCallback(
     (index: number) => {
       const at = Math.floor(index / step) * step
-      setReached((now) => Math.max(now, at))
-      setCount((now) => Math.max(now, at + ahead))
+      startTransition(() => {
+        setReached((now) => Math.max(now, at))
+        setCount((now) => Math.max(now, at + ahead))
+      })
     },
     [step, ahead]
   )
 
   return [Math.min(count, total), reach]
+}
+
+/**
+ * Tells what the remote got to inside `box`, once the move is on screen. Building the
+ * next cards on the focus event itself made the box take twice as long to show the move.
+ */
+export function useReached(box: RefObject<HTMLElement | null>, onReached: (element: HTMLElement) => void) {
+  const latest = useRef(onReached)
+  useEffect(() => {
+    latest.current = onReached
+  })
+  useEffect(() => {
+    const told = (event: Event) => {
+      if (box.current?.contains(event.target as Node)) latest.current(event.target as HTMLElement)
+    }
+    document.addEventListener(TV_REACHED, told)
+    return () => document.removeEventListener(TV_REACHED, told)
+  }, [box])
 }
