@@ -9,11 +9,8 @@
 // (/api/local-audio/...), kept locked to the video via useMediaSync (continuous
 // play/pause/drift correction) plus a direct reload-on-seek path here (any jump needs
 // a fresh transcoded stream from the new position — see reloadAudio). Subtitles:
-// plain text (SRT/mov_text → VTT) is parsed client-side and painted by our own
-// styled overlay (SubtitleView + vtt-subtitles.ts); ASS/SSA goes through JASSUB
-// (WASM libass) so original styling, fonts and positioning survive — see
-// ass-renderer.ts. Both are timed off the <audio> clock the viewer actually
-// hears, not the muted clock-video, via getSubtitleTime.
+// every text track (SRT, mov_text, ASS…) goes through JASSUB (WASM libass) in VICIO's one
+// style, signs and songs keeping their own — see ass-renderer.ts and subtitle-style.mjs.
 //
 // Files a browser can't open at all (.m2ts/MPEG-TS, AVI, …) use a different, simpler
 // arrangement — "remux mode": the server sends ONE fragmented MP4 holding picture and
@@ -21,6 +18,10 @@
 // to the <video> through MediaSource, and the <video> itself plays the sound. There is
 // no <audio> element and nothing to keep in sync, so the paths below that exist only to
 // lock two elements together (useMediaSync, reloadAudio, the audio watchdog) are off.
+//
+// That same stream is how a film gets to a connection that can't carry the file as it is:
+// sent lighter, in the quality that keeps up (stream-quality.mjs decides, RemuxStream moves
+// between them), or in the one picked in the "Quality" menu.
 import { createPortal } from "react-dom"
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { Button } from "@/components/ui/button"
@@ -30,6 +31,7 @@ import PlayerEpisodePicker from "@/components/PlayerEpisodePicker"
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
@@ -40,7 +42,6 @@ import { useI18n } from "@/i18n/I18nProvider"
 import { useMediaSync } from "@/lib/media-sync"
 import { useAssSubtitle } from "@/lib/ass-renderer"
 import { resolveEpisodeMarkers, type MarkerInterval } from "@/lib/episode-markers"
-import { activeCueHtml, useParsedSubtitles, type SubtitleCue } from "@/lib/vtt-subtitles"
 import { backdropUrl, posterUrl, stillUrl, type Movie } from "@/lib/data"
 import { getWatchProgress, markWatched, recordPlaybackActivity, saveWatchProgress } from "@/lib/watch-progress"
 import { castOpening, useCastReceiver, type CastPlayerControls } from "@/lib/cast/use-cast-receiver"
@@ -71,6 +72,7 @@ import {
   Maximize,
   Minimize,
   Languages,
+  Settings2,
   Subtitles as SubtitlesIcon,
   Gauge,
   RotateCcw,
@@ -94,7 +96,12 @@ import {
   type VideoFacts,
 } from "@/lib/native-video"
 import { playerLog } from "@/lib/player-log"
-import { localVideoInfo, nativePlayerUrl } from "@/lib/video-ahead"
+import { browserVideoUrl, localVideoInfo, nativePlayerUrl, readVideoAhead } from "@/lib/video-ahead"
+import { browserPlays, decodesAv1 } from "@/lib/device-video"
+import { dataCap, knownKbps, measureNetwork, savingData } from "@/lib/network"
+import { rungsFor, SOURCE, wantsStream } from "@/lib/stream-quality.mjs"
+import { dialogueBottom, SUBTITLE_SIZES } from "@/lib/subtitle-style.mjs"
+import { saveSubtitleDelay, saveSubtitleSize, subtitleDelay, subtitleSize } from "@/lib/subtitle-prefs"
 import { NATIVE_SUBTITLE_PREFIX, nativeSubtitleCodec } from "@/lib/native-subtitles"
 import { usePlaybackMetrics } from "@/lib/playback-metrics"
 
@@ -104,6 +111,7 @@ const NEXT_PREWARM_LEAD_S = 240
 const THUMBNAIL_API_PREFIX = "/api/local-thumbnail/"
 const THUMBNAIL_PREGEN_API_PREFIX = "/api/local-thumbnail-pregenerate/"
 const OFF_VALUE = "off"
+const AUTO_VALUE = "auto"
 
 // Shared look of the audio and subtitle menus. The content is a column so only the
 // track list scrolls, inside the app's ScrollArea (the "Audio" / "Subtítulos" header
@@ -112,7 +120,23 @@ const OFF_VALUE = "off"
 // --track-list-max (see trackListStyle) and is applied to the ScrollArea viewport —
 // the Root has no height of its own to constrain.
 // The control bar's menus, of which only one is open at a time.
-type PlayerMenu = "episodes" | "audio" | "subtitles" | "speed"
+type PlayerMenu = "episodes" | "audio" | "subtitles" | "quality" | "speed"
+
+/** The quality picked by hand ("" = automatic): kept for the next episode, not for tomorrow. */
+let pickedQuality = ""
+// The film stopped for this long, on its own: it goes on in a lighter quality.
+const STALL_SWITCH_MS = 2500
+/** The same before its first picture. */
+const SLOW_START_SWITCH_MS = 6000
+// The connection gone: the file is asked for again, further apart each time.
+const RECONNECT_MS = [500, 1000, 2000, 4000, 5000]
+const SUBTITLE_DELAY_STEP_S = 0.25
+const SUBTITLE_DELAY_MAX_S = 30
+// Two taps on the same side of the picture within this time skip.
+const DOUBLE_TAP_MS = 300
+const VOLUME_STEP = 0.05
+/** Slower than this, the seek bar's pictures are only asked for one by one. */
+const THUMBNAIL_PRELOAD_KBPS = 10_000
 
 const TRACK_MENU_CLASS = "flex w-52 flex-col overflow-hidden border-neutral-800 bg-neutral-950 text-neutral-200"
 const TRACK_SCROLL_CLASS = "min-h-0"
@@ -337,6 +361,8 @@ interface VideoInfo {
   // what the TV app checks against the box's decoders (native-video.ts).
   video?: VideoFacts | null
   bitRate?: number
+  /** An MP4 whose table takes long to download (see wantsStream). */
+  heavyIndex?: boolean
   // Set when the server couldn't probe the file (track lists are then empty).
   error?: string
 }
@@ -393,56 +419,6 @@ function SkipIcon({ direction, seconds, className }: { direction: "back" | "forw
   )
 }
 
-// Styled subtitle overlay for plain-text tracks. A rAF loop reads `getTime()` —
-// the audio clock, passed down from the player — picks the active cue, and only
-// re-renders React when the visible line actually changes. Look is deliberately
-// close to a modern streaming player: centred, semi-bold, heavy shadow + thin
-// outline for legibility over any frame, no box, ~2 lines, at a fixed low
-// position that never shifts when the controls appear or disappear.
-function SubtitleView({
-  cues,
-  getTime,
-}: {
-  cues: SubtitleCue[]
-  getTime: () => number
-}) {
-  const [html, setHtml] = useState("")
-  const htmlRef = useRef("")
-
-  useEffect(() => {
-    if (cues.length === 0) {
-      htmlRef.current = ""
-      setHtml("")
-      return
-    }
-    let raf = 0
-    const tick = () => {
-      const next = activeCueHtml(cues, getTime())
-      if (next !== htmlRef.current) {
-        htmlRef.current = next
-        setHtml(next)
-      }
-      raf = requestAnimationFrame(tick)
-    }
-    raf = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(raf)
-  }, [cues, getTime])
-
-  if (!html) return null
-  return (
-    <div
-      // Fixed low position — clear of the control bar's height — so subtitles
-      // never shift when the chrome shows or hides.
-      className="pointer-events-none absolute inset-x-0 bottom-[8%] z-10 flex justify-center px-[5%]"
-    >
-      <p
-        className="max-w-[46rem] text-balance text-center font-semibold leading-tight tracking-[0.01em] text-white [text-shadow:0_0_4px_rgba(0,0,0,0.75),0_2px_6px_rgba(0,0,0,0.95)] [-webkit-text-stroke:0.5px_rgba(0,0,0,0.55)] text-[clamp(1rem,3.4vw,1.85rem)] [&_i]:italic [&_b]:font-bold"
-        dangerouslySetInnerHTML={{ __html: html }}
-      />
-    </div>
-  )
-}
-
 interface LocalVideoPlayerProps {
   src: string
   title: string
@@ -492,6 +468,7 @@ export default function LocalVideoPlayer({
   // own). useMediaSync keys off this so a browser-imposed video pause never
   // silences the audio. See media-sync.ts.
   const intentPlayingRef = useRef(false)
+  const autoplayDoneRef = useRef(false)
 
   const relPath = useMemo(() => {
     if (!src.startsWith(VIDEO_API_PREFIX)) return null
@@ -519,11 +496,24 @@ export default function LocalVideoPlayer({
     deviceCaps && relPath && info && !info.error ? decidePlayback(relPath, info, deviceCaps) : null
   const nativeMode = playbackChoice === "native" && !nativeFailed
   // On the TV the choice needs the file's facts: don't start the web <video> meanwhile.
-  const awaitingChoice = Boolean(deviceCaps && relPath && !info)
+  const awaitingFacts = Boolean(deviceCaps && relPath && !info)
+  // The web and the phone: the file as it is, or a stream of it (wantsStream). Null until
+  // that's known; meanwhile a file that will most likely do as it is starts loading.
+  const chooses = !deviceCaps && Boolean(relPath)
+  const [qualityChoice, setQualityChoice] = useState(() => (chooses ? pickedQuality : ""))
+  const [streaming, setStreaming] = useState<boolean | null>(null)
+  const [networkKnown, setNetworkKnown] = useState(() => !chooses || knownKbps() !== null)
+  const [av1, setAv1] = useState(false)
+  const [startsAsIs] = useState(
+    () => chooses && !pickedQuality && !dataCap() && !/\.(mp4|m4v|mov)$/i.test(relPath ?? "") && (knownKbps() ?? 0) > 50_000
+  )
+  const [streamQuality, setStreamQuality] = useState("")
+  const plays = useMemo(() => browserPlays(info?.video), [info])
   const remuxMode =
     Boolean(relPath) &&
     !nativeMode &&
-    (nativeFailed || NON_NATIVE_FILE_RE.test(relPath || "") || Boolean(info?.remux) || playbackChoice === "server")
+    (nativeFailed || NON_NATIVE_FILE_RE.test(relPath || "") || Boolean(info?.remux) || playbackChoice === "server" || streaming === true)
+  const awaitingChoice = awaitingFacts || (chooses && !remuxMode && streaming === null && !startsAsIs)
   // One element carries picture and sound (no separate <audio> to keep in step).
   const singleStream = remuxMode || nativeMode
   const nativeRef = useRef<NativeVideo | null>(null)
@@ -548,7 +538,13 @@ export default function LocalVideoPlayer({
   const episodesOpen = openMenu === "episodes"
   const [volume, setVolume] = useState(1)
   const [muted, setMuted] = useState(false)
+  // The same, for the element that takes over the sound when the source changes.
+  const soundRef = useRef({ volume: 1, muted: false })
+  useEffect(() => {
+    soundRef.current = { volume, muted }
+  }, [volume, muted])
   const [rate, setRate] = useState(1)
+  const rateRef = useRef(1)
   // Starts from the document: the previous episode's player may have left the page in
   // fullscreen (the host stays — see fullscreenTarget), and this one carries on in it.
   const [nativeFullscreen, setNativeFullscreen] = useState(
@@ -620,41 +616,93 @@ export default function LocalVideoPlayer({
   useEffect(() => {
     if (!relPath) return
     let cancelled = false
-    // The TV app's player reads text subtitles along with the picture: no need for the
-    // server's background pass over the whole file (prewarm), which competes with
-    // playback for the disk.
-    // It is usually here already, asked for from the title's page.
-    const answer = deviceCaps
-      ? localVideoInfo<VideoInfo>(relPath)
-      : fetch(`/api/local-video-info?path=${encodeURIComponent(relPath)}`).then((res) => res.json() as Promise<VideoInfo>)
-    answer
-      .then((data) => {
-        if (cancelled) return
-        setInfo(data)
-        // Warm the whole scrub-bar thumbnail track now, while the episode is
-        // still loading — by the time anyone actually hovers the seek bar,
-        // most (often all) frames are already cached and load instantly.
-        // Fire-and-forget: the server runs this in the background and we
-        // don't need its result, just to have kicked it off early.
-        if (data.duration > 0) {
-          fetch(`${THUMBNAIL_PREGEN_API_PREFIX}${encodeURIComponent(relPath)}?duration=${data.duration}`).catch(() => {})
-        }
-      })
-      .catch(() => {
-        // No track list to apply prefs to — don't hold playback back waiting for
-        // one; it starts on the first audio track.
-        if (!cancelled) setPrefsResolved(true)
-      })
+    // It is usually here already, asked for from the title's page. The saved tracks are
+    // asked for along with it, not after it.
+    void loadMediaPrefs()
+    let retry = 0
+    const ask = (tries: number) => {
+      localVideoInfo<VideoInfo>(relPath)
+        .then((data) => {
+          if (cancelled) return
+          setInfo(data)
+          // The server couldn't read it: the browser gets its try at the file.
+          if (data.error) setStreaming(false)
+          // Warm the whole scrub-bar thumbnail track now, while the episode is
+          // still loading — by the time anyone actually hovers the seek bar,
+          // most (often all) frames are already cached and load instantly.
+          // Fire-and-forget: the server runs this in the background and we
+          // don't need its result, just to have kicked it off early.
+          if (data.duration > 0) {
+            // On the web the server reads the subtitles ahead too; the TV has no memory to
+            // spare for whole tracks and asks for them in stretches.
+            const ahead = deviceCaps ? "" : "&subtitles=1"
+            fetch(`${THUMBNAIL_PREGEN_API_PREFIX}${encodeURIComponent(relPath)}?duration=${data.duration}${ahead}`).catch(() => {})
+          }
+        })
+        .catch(() => {
+          if (cancelled) return
+          if (tries < RECONNECT_MS.length) {
+            retry = window.setTimeout(() => ask(tries + 1), RECONNECT_MS[tries])
+            return
+          }
+          // No track list to apply prefs to — don't hold playback back waiting for
+          // one; it starts on the first audio track.
+          setStreaming(false)
+          setPrefsResolved(true)
+        })
+    }
+    ask(0)
     return () => {
       cancelled = true
+      window.clearTimeout(retry)
     }
   }, [relPath, deviceCaps])
 
   const duration = info?.duration || videoRef.current?.duration || 0
 
+  // ---- As it is, or as a stream (web and phone) ----
+  useEffect(() => {
+    if (!chooses) return
+    let gone = false
+    // The first film on a connection never measured: a moment to see what it carries.
+    if (!networkKnown) measureNetwork().finally(() => !gone && setNetworkKnown(true))
+    decodesAv1().then((yes) => !gone && setAv1(yes))
+    return () => {
+      gone = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chooses, src])
+  if (chooses && streaming === null && info && !info.error && networkKnown) {
+    setStreaming(
+      wantsStream(
+        { video: info.video, bitRate: info.bitRate ?? 0, heavyIndex: info.heavyIndex, plays },
+        { kbps: knownKbps(), choice: qualityChoice, cap: dataCap() }
+      )
+    )
+  }
+  const qualities = useMemo(
+    () => (chooses && info && !info.error ? rungsFor(info.video, info.bitRate ?? 0, av1) : []),
+    [chooses, info, av1]
+  )
+  // Where the picture is, for whatever takes over from the source in use.
+  const positionRef = useRef<number | null>(null)
+  const startPlaybackRef = useRef<() => void>(() => {})
+  // The source changed under the viewer: same minute, same speed, still playing.
+  const carryOn = useCallback((seek: boolean) => {
+    const video = videoRef.current
+    const at = positionRef.current
+    if (!video || !autoplayDoneRef.current) return
+    video.addEventListener("loadedmetadata", () => {
+      if (seek && at !== null) video.currentTime = at
+      video.playbackRate = rateRef.current
+      if (intentPlayingRef.current) startPlaybackRef.current()
+    }, { once: true })
+  }, [])
+
   // ---- Audio track: separate element kept in lockstep with the video (master clock) ----
   const audioOffsetRef = useRef(0) // absolute movie time the *current* audio stream's t=0 maps to
   const audioGenerationRef = useRef(0) // race guard: only the latest reload may apply once ready
+  const audioTargetRef = useRef(0) // where the latest reload starts, ready or not
   const audioReadyGenerationRef = useRef(-1) // the last reload whose stream is ready (audioOffsetRef valid)
   const audioInitializedRef = useRef(false)
   // True while a touch hold-to-scrub owns the playhead (and a moment after, until its
@@ -727,6 +775,7 @@ export default function LocalVideoPlayer({
     setSelectedAudio(trackIndex)
     audio.pause()
     const start = Math.max(0, absoluteSeconds)
+    audioTargetRef.current = start
     audio.src = `/api/local-audio/${encodeURIComponent(relPath)}?track=${trackIndex}&start=${start.toFixed(3)}`
     audio.load()
     const onReady = () => {
@@ -825,7 +874,11 @@ export default function LocalVideoPlayer({
     const isRealSeek = () => {
       const audio = audioRef.current
       if (!audio) return true
-      const audioAbsolute = audioOffsetRef.current + audio.currentTime
+      // A stream on its way counts as where it's going: opening at a resume point seeks
+      // the picture and asks for the sound at once, and used to ask for it twice.
+      const audioAbsolute = audioReadyGenerationRef.current === audioGenerationRef.current
+        ? audioOffsetRef.current + audio.currentTime
+        : audioTargetRef.current
       return Math.abs(video.currentTime - audioAbsolute) >= SEEK_RELOAD_MIN_JUMP_S
     }
     // Moves the audio to the new position using the stream it already has, and keeps it
@@ -982,6 +1035,8 @@ export default function LocalVideoPlayer({
     persistPrefs(idx, selectedSubtitleRef.current)
   }, [reloadAudio, persistPrefs, remuxMode, nativeMode])
 
+  /** What the C key turns back on. */
+  const lastSubtitleRef = useRef<number | null>(null)
   const handleSubtitleChange = useCallback((value: string) => {
     const next = value === OFF_VALUE ? null : Number(value)
     setSelectedSubtitle(next)
@@ -1021,9 +1076,7 @@ export default function LocalVideoPlayer({
     }
   }, [info, prefsKeys, reloadAudio])
 
-  // ---- Subtitles: custom styled overlay for plain text (VTT/SRT), JASSUB for ASS/SSA ----
-  // Both are driven off getSubtitleTime() — the audio clock the viewer actually
-  // hears — not the muted clock-video, so lines land on the dialogue in real time.
+  // ---- Subtitles: JASSUB for every text track, PgsSubtitleView for Blu-ray's bitmaps ----
   const subtitleOptions = info?.subtitleTracks || []
   const subtitleLabels = useMemo(
     () => buildSubtitleLabels(subtitleOptions, (i) => `${t("player.subtitles")} ${i + 1}`),
@@ -1063,11 +1116,7 @@ export default function LocalVideoPlayer({
     return video.currentTime
   }, [])
 
-  const vttSubUrl = !isAssSubtitle && !isPgsSubtitle && relPath && selectedSubtitleTrack
-    ? `/api/local-subtitle/${encodeURIComponent(relPath)}?stream=${selectedSubtitleTrack.index}`
-    : null
-  const parsedCues = useParsedSubtitles(vttSubUrl)
-
+  const getPgsTime = () => getSubtitleTime() - subtitleLate
   // Blu-ray bitmap subtitles: fetched as a raw .sup and drawn by PgsSubtitleView.
   const pgsSubUrl = isPgsSubtitle && relPath && selectedSubtitleTrack
     ? `/api/local-subtitle-pgs/${encodeURIComponent(relPath)}?stream=${selectedSubtitleTrack.index}`
@@ -1101,7 +1150,21 @@ export default function LocalVideoPlayer({
       : [],
     [info, relPath]
   )
-  useAssSubtitle(videoRef, assContainerRef, assSubUrl, fontUrls)
+  const [subtitleScale, setSubtitleScale] = useState(subtitleSize)
+  const [subtitleLate, setSubtitleLate] = useState(() => (relPath ? subtitleDelay(relPath) : 0))
+  const picture = { width: info?.video?.width || 16, height: info?.video?.height || 9, size: subtitleScale }
+  // Above the control bar while it's up, if it would cover them (measured further down).
+  const [subtitleLift, setSubtitleLift] = useState(0)
+  useAssSubtitle(videoRef, assContainerRef, assSubUrl, fontUrls, { ...picture, lift: subtitleLift, delay: subtitleLate })
+  const changeSubtitleScale = (size: number) => {
+    setSubtitleScale(size)
+    saveSubtitleSize(size)
+  }
+  const changeSubtitleLate = (seconds: number) => {
+    const next = Math.max(-SUBTITLE_DELAY_MAX_S, Math.min(SUBTITLE_DELAY_MAX_S, Math.round(seconds * 100) / 100))
+    setSubtitleLate(next)
+    if (relPath) saveSubtitleDelay(relPath, next)
+  }
 
   // ---- Opening / ending markers (series & anime only) ----
   // Intervals come from src/config/episode-markers.json (see episode-markers.ts) —
@@ -1276,10 +1339,11 @@ export default function LocalVideoPlayer({
   const prewarmedRef = useRef<string | null>(null)
   const nearEnd = duration > 0 && (insideEnding || currentTime >= duration - NEXT_PREWARM_LEAD_S)
   useEffect(() => {
-    if (!nativeMode || !nextUrl || !nearEnd || prewarmedRef.current === nextUrl) return
+    if (!nextUrl || !nearEnd || prewarmedRef.current === nextUrl) return
     prewarmedRef.current = nextUrl
     playerLog("prewarm next episode")
-    nativeRef.current?.prewarm(nextUrl)
+    if (nativeMode) nativeRef.current?.prewarm(nextUrl)
+    else readVideoAhead(nextUrl)
   }, [nativeMode, nextUrl, nearEnd])
 
   // Countdown in seconds of PLAYBACK: it only advances while the episode plays, so
@@ -1465,7 +1529,9 @@ export default function LocalVideoPlayer({
   // one loaded when sound starts. Starting on a default track and hopping to the
   // saved one once the prefs arrived meant a second play() long after the click —
   // the one the browser refuses, leaving the saved track selected and silent.
-  const autoplayDoneRef = useRef(false)
+  useEffect(() => {
+    startPlaybackRef.current = startPlayback
+  }, [startPlayback])
   useEffect(() => {
     const video = videoRef.current
     if (!video || !prefsResolved || autoplayDoneRef.current) return
@@ -1490,7 +1556,8 @@ export default function LocalVideoPlayer({
         }
       }
       if (!opening.autoplay) return
-      startPlayback()
+      // The latest one: how the film is delivered may have been decided since.
+      startPlaybackRef.current()
     }
     if (video.readyState >= 1) {
       resumeAndPlay()
@@ -1595,6 +1662,10 @@ export default function LocalVideoPlayer({
     handle.selectSubtitle(nativeSubtitleRef.current)
   }, [nativeMode, prefsResolved, nativeSubtitleKey])
 
+  const streamQualityRef = useRef("")
+  useEffect(() => {
+    if (remuxMode && streamQuality) streamQualityRef.current = streamQuality
+  }, [remuxMode, streamQuality])
   usePlaybackMetrics(videoRef, {
     relPath,
     mode: awaitingChoice ? null : nativeMode ? "native" : remuxMode ? "remux" : "web",
@@ -1602,6 +1673,7 @@ export default function LocalVideoPlayer({
       const native = nativeMode ? nativeRef.current?.metrics() : null
       return {
         choice: playbackChoice,
+        ...(streamQualityRef.current ? { quality: streamQualityRef.current } : {}),
         video: info?.video ?? null,
         bitRate: info?.bitRate ?? null,
         ...(native ? { native, droppedFrames: native.droppedFrames } : {}),
@@ -1619,23 +1691,139 @@ export default function LocalVideoPlayer({
   useEffect(() => {
     const video = videoRef.current
     if (!remuxMode || !video || !relPath || !info || !prefsResolved) return
+    // It carries its own sound: the separate one, if it was playing, is done with.
+    const audio = audioRef.current
+    if (audio && audioInitializedRef.current) {
+      audioInitializedRef.current = false
+      audioGenerationRef.current++
+      audio.pause()
+      audio.removeAttribute("src")
+      audio.load()
+    }
+    Object.assign(video, soundRef.current)
     const stream = new RemuxStream(video, {
       relPath,
       duration: info.duration,
       startTime: info.startTime || 0,
+      ...(chooses
+        ? {
+            qualities,
+            quality: qualityChoice,
+            ceiling: dataCap(),
+            kbps: slowerRef.current ?? knownKbps(),
+            av1,
+            thrifty: savingData(),
+            onQuality: setStreamQuality,
+          }
+        : {}),
       onError: (message) => setStreamError(message),
     })
     remuxRef.current = stream
     setStreamError(null)
+    carryOn(false)
     const saved = contentId ? getWatchProgress(contentId) : null
-    stream.start(castOpening(contentId, saved?.currentTime ?? 0).position, selectedAudioRef.current)
+    stream.start(positionRef.current ?? castOpening(contentId, saved?.currentTime ?? 0).position, selectedAudioRef.current)
     return () => {
       stream.destroy()
       remuxRef.current = null
     }
     // contentId is read once at attach time; a different title remounts this component.
+    // The rest is what it starts with: it is told about later changes itself.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [remuxMode, relPath, info, prefsResolved])
+
+  // Back to the file as it is ("Original"): the stream took its place in the element, and
+  // React believes it's still there. After the stream's own cleanup, on purpose.
+  useEffect(() => {
+    const video = videoRef.current
+    if (!video || singleStream || awaitingChoice || video.getAttribute("src")) return
+    if (audioRef.current) Object.assign(audioRef.current, soundRef.current)
+    video.src = browserVideoUrl(src)
+    carryOn(true)
+  }, [singleStream, awaitingChoice, src, carryOn])
+
+  const handleQualityChange = useCallback((id: string) => {
+    pickedQuality = id
+    setQualityChoice(id)
+    if (!info) return
+    const wanted = wantsStream(
+      { video: info.video, bitRate: info.bitRate ?? 0, heavyIndex: info.heavyIndex, plays },
+      { kbps: knownKbps(), choice: id, cap: dataCap() }
+    )
+    // By itself again: what is playing goes on, it's its next stretch that may change.
+    if (id === "" ? streaming : wanted && remuxRef.current) remuxRef.current?.setQuality(id)
+    else if (!nativeFailed) setStreaming(wanted)
+  }, [info, plays, streaming, nativeFailed])
+
+  // The file as it is doesn't keep up (it stops by itself, or doesn't get to start): the
+  // rest comes as a stream, lighter. Not when the page is on the PC itself: there it's the
+  // disk, and the stream comes from it too.
+  const slowerRef = useRef<number | null>(null)
+  useEffect(() => {
+    const video = videoRef.current
+    if (!video || !chooses || streaming !== false || singleStream || qualityChoice) return
+    let timer = 0
+    const watch = () => {
+      window.clearTimeout(timer)
+      if (video.readyState >= 3 || document.hidden) return
+      timer = window.setTimeout(() => {
+        if (video.readyState >= 3 || document.hidden || !navigator.onLine || !intentPlayingRef.current) return
+        const known = knownKbps()
+        if (known !== null && known >= 200_000) return
+        slowerRef.current = Math.min(known ?? Infinity, ((info?.bitRate ?? 0) / 1000) * 0.8)
+        playerLog("the file as it is can't keep up: streaming")
+        setStreaming(true)
+      }, video.currentTime > 0 && video.readyState >= 1 ? STALL_SWITCH_MS : SLOW_START_SWITCH_MS)
+    }
+    const stop = () => window.clearTimeout(timer)
+    watch()
+    video.addEventListener("waiting", watch)
+    video.addEventListener("seeking", watch)
+    video.addEventListener("canplay", stop)
+    video.addEventListener("pause", stop)
+    return () => {
+      stop()
+      video.removeEventListener("waiting", watch)
+      video.removeEventListener("seeking", watch)
+      video.removeEventListener("canplay", stop)
+      video.removeEventListener("pause", stop)
+    }
+  }, [chooses, streaming, singleStream, qualityChoice, info])
+
+  // The <video> gave up on the file. Cut off: asked for again, further apart each time,
+  // and it goes on from the same minute. A picture it can't decode: the server converts it.
+  const reconnectRef = useRef({ tries: 0, timer: 0 })
+  useEffect(() => () => window.clearTimeout(reconnectRef.current.timer), [])
+  const handleVideoError = useCallback(() => {
+    const video = videoRef.current
+    const code = video?.error?.code
+    if (!video || !code || remuxMode) return
+    const state = reconnectRef.current
+    const again = () => {
+      state.timer = window.setTimeout(async () => {
+        const alive = await fetch(browserVideoUrl(src), { headers: { Range: "bytes=0-0" }, cache: "no-store" }).then((res) => res.ok, () => false)
+        if (videoRef.current !== video) return
+        if (!alive) {
+          state.tries++
+          again()
+          return
+        }
+        // There, and still an error that isn't the connection's: it's the file.
+        if (code !== MediaError.MEDIA_ERR_NETWORK && (state.tries === 0 || !autoplayDoneRef.current)) {
+          setNativeFailed(true)
+          return
+        }
+        state.tries = 0
+        carryOn(true)
+        video.load()
+      }, state.tries === 0 ? 0 : RECONNECT_MS[Math.min(state.tries, RECONNECT_MS.length) - 1])
+    }
+    if (nativeMode) setNativeFailed(true)
+    else {
+      setBuffering(true)
+      again()
+    }
+  }, [remuxMode, nativeMode, src, carryOn])
 
   // ---- Scrub-bar thumbnails, preloaded into memory once playback starts ----
   // bucket second -> object URL of an already decoded frame. Filled in the
@@ -1649,6 +1837,8 @@ export default function LocalVideoPlayer({
   const thumbPreloadRef = useRef<{ relPath: string; controller: AbortController } | null>(null)
   useEffect(() => {
     if (!playing || !relPath || !info?.duration || thumbPreloadRef.current?.relPath === relPath) return
+    // A hundred pictures nobody may look at, while the film needs the connection.
+    if (chooses && (savingData() || (knownKbps() ?? 0) < THUMBNAIL_PRELOAD_KBPS)) return
     const controller = new AbortController()
     thumbPreloadRef.current = { relPath, controller }
     const { signal } = controller
@@ -1679,10 +1869,10 @@ export default function LocalVideoPlayer({
       }
     }
 
-    const runPool = async (buckets: number[], visit: (bucket: number) => Promise<void>) => {
+    const runPool = async (buckets: number[], together: number, visit: (bucket: number) => Promise<void>) => {
       let next = 0
       await Promise.all(
-        Array.from({ length: nativeMode ? 1 : THUMBNAIL_PRELOAD_CONCURRENCY }, async () => {
+        Array.from({ length: together }, async () => {
           while (next < buckets.length && !signal.aborted) await visit(buckets[next++])
         })
       )
@@ -1708,18 +1898,19 @@ export default function LocalVideoPlayer({
       }
       // 1) Whatever is already on disk (earlier sessions, the pregeneration pass): instant.
       const missing: number[] = []
-      await runPool(order, async (bucket) => {
+      await runPool(order, nativeMode ? 1 : THUMBNAIL_PRELOAD_CONCURRENCY, async (bucket) => {
         if (!(await loadFrame(bucket, true))) missing.push(bucket)
       })
       // 2) The rest, extracted live — still coarse to fine, skipping frames the
-      //    pregeneration pass has written meanwhile.
+      //    pregeneration pass has written meanwhile. One at a time: each is a jump of
+      //    the hard drive the film is being read from.
       const rank = new Map(order.map((bucket, index) => [bucket, index]))
       missing.sort((a, b) => (rank.get(a) ?? 0) - (rank.get(b) ?? 0))
-      await runPool(missing, async (bucket) => {
+      await runPool(missing, 1, async (bucket) => {
         if (!(await loadFrame(bucket, true))) await loadFrame(bucket, false)
       })
     })()
-  }, [playing, relPath, info, nativeMode])
+  }, [playing, relPath, info, nativeMode, chooses])
 
   // A different file (or unmount): stop the preload and free its frames.
   useEffect(() => {
@@ -1808,6 +1999,7 @@ export default function LocalVideoPlayer({
     if (!video) return
     const clamped = Math.max(0, Math.min(duration || absoluteSeconds, absoluteSeconds))
     video.currentTime = clamped
+    if (autoplayDoneRef.current) positionRef.current = clamped
     setCurrentTime(clamped)
   }, [duration])
 
@@ -1965,6 +2157,7 @@ export default function LocalVideoPlayer({
   const handleRateChange = useCallback((value: string) => {
     const next = Number(value)
     setRate(next)
+    rateRef.current = next
     const video = videoRef.current
     if (video) video.playbackRate = next // useMediaSync propagates this to the audio element
   }, [])
@@ -2502,6 +2695,7 @@ export default function LocalVideoPlayer({
     [info, t]
   )
   const portalContainer = fullscreen ? containerRef.current : undefined
+  const qualityLabel = (id: string) => (id === SOURCE || !id ? t("player.original") : `${id}p`)
   const progressPct = duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0
   const showPauseCard = showPauseInfo && Boolean(media) && !episodesOpen
   // The idle pause card replaces the controls for every input type. Activity
@@ -2511,6 +2705,101 @@ export default function LocalVideoPlayer({
   useEffect(() => {
     chromeVisibleRef.current = chromeVisible
   }, [chromeVisible])
+
+  // How much of the picture's bottom the control bar takes: the lines go above it.
+  const controlBarRef = useRef<HTMLDivElement>(null)
+  const pictureRatio = picture.width / picture.height
+  const speechBottom = dialogueBottom(picture)
+  useEffect(() => {
+    const bar = controlBarRef.current
+    const { width, height } = playerSize
+    if (!chromeVisible || !bar || !height) {
+      setSubtitleLift(0)
+      return
+    }
+    const shown = Math.min(height, width / pictureRatio)
+    // From the timeline down; what's above it is only shade.
+    const top = bar.querySelector<HTMLElement>("[data-player-timeline]")?.offsetTop ?? 0
+    const covered = bar.offsetHeight - top - (height - shown) / 2
+    setSubtitleLift(Math.max(0, Math.min(0.4, covered / shown - speechBottom)))
+  }, [chromeVisible, playerSize, pictureRatio, speechBottom])
+
+  // The keyboard (web). The TV's remote has its own keys, below.
+  // A button pressed with the mouse keeps the focus, and with it the space bar: only
+  // someone going through the controls with Tab wants that.
+  const mouseRef = useRef(true)
+  const releaseFocus = (event: Event) => {
+    if (!isTV() && mouseRef.current) event.preventDefault()
+  }
+  useEffect(() => {
+    if (isTV()) return
+    const byMouse = () => (mouseRef.current = true)
+    const byTab = (event: KeyboardEvent) => {
+      if (event.key === "Tab") mouseRef.current = false
+    }
+    window.addEventListener("pointerdown", byMouse, true)
+    window.addEventListener("keydown", byTab, true)
+    return () => {
+      window.removeEventListener("pointerdown", byMouse, true)
+      window.removeEventListener("keydown", byTab, true)
+    }
+  }, [])
+  useEffect(() => {
+    if (isTV()) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || castSession) return
+      if (document.querySelector('[role="menu"][data-state="open"], [role="dialog"][data-state="open"], [role="listbox"][data-state="open"], [data-player-episode-sidebar][data-state="open"]')) return
+      const target = event.target as HTMLElement | null
+      if (target?.closest('input:not([type="range"]), textarea, select, [contenteditable="true"]')) return
+      const key = event.key.length === 1 ? event.key.toLowerCase() : event.key
+      const video = videoRef.current
+      const sound = soundElement()
+      const volumeBy = (step: number) => {
+        if (!sound) return
+        sound.muted = false
+        sound.volume = Math.max(0, Math.min(1, Math.round((sound.volume + step) * 100) / 100))
+      }
+      const speedBy = (step: number) => {
+        const at = PLAYBACK_RATES.indexOf(rateRef.current)
+        handleRateChange(String(PLAYBACK_RATES[Math.max(0, Math.min(PLAYBACK_RATES.length - 1, at + step))]))
+      }
+      if (key === " " && !mouseRef.current && target?.closest("button, a, [role=button]")) return
+      const actions: Record<string, () => void> = {
+        " ": togglePlay,
+        k: togglePlay,
+        ArrowLeft: () => skip(-SKIP_SECONDS),
+        ArrowRight: () => skip(SKIP_SECONDS),
+        j: () => skip(-SKIP_SECONDS),
+        l: () => skip(SKIP_SECONDS),
+        ArrowUp: () => volumeBy(VOLUME_STEP),
+        ArrowDown: () => volumeBy(-VOLUME_STEP),
+        m: toggleMute,
+        f: toggleFullscreen,
+        c: () => {
+          const options = info?.subtitleTracks ?? []
+          if (options.length === 0) return
+          if (selectedSubtitleRef.current !== null) lastSubtitleRef.current = selectedSubtitleRef.current
+          handleSubtitleChange(selectedSubtitleRef.current === null ? String(lastSubtitleRef.current ?? options[0].index) : OFF_VALUE)
+        },
+        i: () => {
+          if (document.pictureInPictureElement) void document.exitPictureInPicture().catch(() => {})
+          else void video?.requestPictureInPicture?.().catch(() => {})
+        },
+        n: () => nextEpisode && onPlayNext?.(nextEpisode),
+        "<": () => speedBy(-1),
+        ">": () => speedBy(1),
+      }
+      const action = actions[key] ?? (/^[0-9]$/.test(key) && duration > 0 ? () => seekTo((duration * Number(key)) / 10) : null)
+      if (!action) return
+      // A held key repeats a skip or the volume, not a switch.
+      if (event.repeat && !/^(Arrow|j$|l$)/.test(key)) return
+      event.preventDefault()
+      action()
+      registerActivity()
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [castSession, soundElement, handleRateChange, togglePlay, skip, seekTo, toggleMute, toggleFullscreen, info, handleSubtitleChange, nextEpisode, onPlayNext, duration, registerActivity])
 
   // Remote control (VICIO TV app). With the controls hidden: OK pauses or
   // resumes, left/right skip, up/down bring the controls up on the play
@@ -2591,13 +2880,26 @@ export default function LocalVideoPlayer({
   // as on desktop players. Touch: show or hide the controls, never pause — pausing is
   // the play button's job; a phone user taps the picture to get at the controls, or
   // to get them out of the way.
-  const handleSurfaceTap = () => {
+  // Two touches on the left or right third skip back or forward, and keep skipping.
+  const lastTapRef = useRef({ at: 0, side: 0 })
+  const handleSurfaceTap = (x?: number) => {
     if (suppressTapRef.current) {
       suppressTapRef.current = false
       return
     }
     if (!touchUIRef.current) {
       togglePlay()
+      return
+    }
+    const rect = containerRef.current?.getBoundingClientRect()
+    const share = rect && x !== undefined ? (x - rect.left) / rect.width : 0.5
+    const side = share < 1 / 3 ? -1 : share > 2 / 3 ? 1 : 0
+    const now = performance.now()
+    const again = side !== 0 && side === lastTapRef.current.side && now - lastTapRef.current.at < DOUBLE_TAP_MS
+    lastTapRef.current = { at: now, side }
+    if (again) {
+      skip(side * SKIP_SECONDS)
+      registerActivity()
       return
     }
     if (chromeVisible) hideControls()
@@ -2699,7 +3001,7 @@ export default function LocalVideoPlayer({
         ref={videoRef}
         // In remux mode RemuxStream owns the source (a MediaSource object URL); React
         // must not put the raw file URL back.
-        src={remuxMode || nativeMode || awaitingChoice ? undefined : src}
+        src={remuxMode || nativeMode || awaitingChoice ? undefined : browserVideoUrl(src)}
         title={title}
         // A transparent poster: Android's WebView otherwise paints its grey "play"
         // placeholder until the first frame; loading is black with the loader only.
@@ -2713,13 +3015,8 @@ export default function LocalVideoPlayer({
         preload="auto"
         playsInline
         data-player-surface
-        onClick={() => handleSurfaceTap()}
-        onError={(event) => {
-          // A native <video> that can't open/decode the file (codec or container the
-          // browser lacks) falls back to the ffmpeg remux pipeline instead of just
-          // sitting on a black frame.
-          if (!remuxMode && event.currentTarget.error) setNativeFailed(true)
-        }}
+        onClick={(event) => handleSurfaceTap(event.clientX)}
+        onError={handleVideoError}
         onVolumeChange={(event) => {
           if (!singleStream) return
           setVolume(event.currentTarget.volume)
@@ -2759,6 +3056,7 @@ export default function LocalVideoPlayer({
           // state updater below runs later.
           const time = event.currentTarget.currentTime
           const end = event.currentTarget.duration || Infinity
+          if (autoplayDoneRef.current && event.currentTarget.readyState >= 2) positionRef.current = time
           // timeupdate comes ~4x a second and each one re-rendered the whole player
           // (heavy on the TV box, and it stole frames from the controls' and
           // sidebar's animations). What it shows only changes once a second: the
@@ -2790,17 +3088,10 @@ export default function LocalVideoPlayer({
           canvas can't be a React element. */}
       <div ref={assContainerRef} data-pip-keep className="pointer-events-none absolute inset-0 z-10" />
 
-      {/* Styled text-subtitle overlay (VTT/SRT) — our own render, off the audio clock */}
-      {!isAssSubtitle && !isPgsSubtitle && (
-        <div data-pip-keep className="contents">
-          <SubtitleView cues={parsedCues} getTime={getSubtitleTime} />
-        </div>
-      )}
-
       {/* Blu-ray (PGS) bitmap subtitles */}
       {isPgsSubtitle && (
         <div data-pip-keep className="contents">
-          <PgsSubtitleView cuesRef={pgsCuesRef} getTime={getSubtitleTime} videoRef={videoRef} />
+          <PgsSubtitleView cuesRef={pgsCuesRef} getTime={getPgsTime} videoRef={videoRef} />
         </div>
       )}
 
@@ -2896,7 +3187,7 @@ export default function LocalVideoPlayer({
           data-player-pause-card
           className="absolute inset-0 cursor-pointer animate-fade-in"
           data-player-surface
-          onClick={() => handleSurfaceTap()}
+          onClick={(event) => handleSurfaceTap(event.clientX)}
         >
           <>
               <div className="absolute inset-0 bg-black/55" />
@@ -3088,6 +3379,7 @@ export default function LocalVideoPlayer({
       {/* Bottom control bar */}
       <div
         data-player-controls
+        ref={controlBarRef}
         data-state={chromeVisible ? "open" : "closed"}
         aria-hidden={!chromeVisible}
         inert={!chromeVisible}
@@ -3370,7 +3662,7 @@ export default function LocalVideoPlayer({
                     <Languages className="size-4" />
                   </Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent container={portalContainer} align="end" side="top" className={TRACK_MENU_CLASS}>
+                <DropdownMenuContent container={portalContainer} onCloseAutoFocus={releaseFocus} align="end" side="top" className={TRACK_MENU_CLASS}>
                   <DropdownMenuLabel className="text-xs text-neutral-400">{t("player.audio")}</DropdownMenuLabel>
                   <DropdownMenuSeparator className="bg-neutral-800" />
                   <ScrollArea className={TRACK_SCROLL_CLASS} style={trackListStyle} viewportClassName={TRACK_VIEWPORT_CLASS} viewportRef={revealCheckedTrack}>
@@ -3393,7 +3685,7 @@ export default function LocalVideoPlayer({
                     <SubtitlesIcon className="size-4" />
                   </Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent container={portalContainer} align="end" side="top" className={TRACK_MENU_CLASS}>
+                <DropdownMenuContent container={portalContainer} onCloseAutoFocus={releaseFocus} align="end" side="top" className={TRACK_MENU_CLASS}>
                   <DropdownMenuLabel className="text-xs text-neutral-400">{t("player.subtitles")}</DropdownMenuLabel>
                   <DropdownMenuSeparator className="bg-neutral-800" />
                   <ScrollArea className={TRACK_SCROLL_CLASS} style={trackListStyle} viewportClassName={TRACK_VIEWPORT_CLASS} viewportRef={revealCheckedTrack}>
@@ -3408,6 +3700,76 @@ export default function LocalVideoPlayer({
                       ))}
                     </DropdownMenuRadioGroup>
                   </ScrollArea>
+                  {selectedSubtitle !== null && (
+                    <>
+                      <DropdownMenuSeparator className="bg-neutral-800" />
+                      {!isPgsSubtitle && (
+                        <div className="flex items-center gap-1 px-2 py-0.5 text-xs">
+                          <span className="mr-auto text-neutral-400">{t("player.subtitleSize")}</span>
+                          {SUBTITLE_SIZES.map((size) => (
+                            <DropdownMenuItem
+                              key={size}
+                              aria-label={`${t("player.subtitleSize")} ${Math.round(size * 100)} %`}
+                              onSelect={(event) => {
+                                event.preventDefault()
+                                changeSubtitleScale(size)
+                              }}
+                              className={cn(
+                                "justify-center px-1.5 py-1 text-xs tabular-nums focus:bg-neutral-800 focus:text-white",
+                                size === subtitleScale ? "font-semibold text-white" : "text-neutral-500"
+                              )}
+                            >
+                              {Math.round(size * 100)}
+                            </DropdownMenuItem>
+                          ))}
+                        </div>
+                      )}
+                      <div className="flex items-center gap-1 px-2 py-0.5 text-xs">
+                        <span className="mr-auto text-neutral-400">{t("player.subtitleTiming")}</span>
+                        {([-1, 1] as const).map((step) => (
+                          <Fragment key={step}>
+                            {step === 1 && (
+                              <span className="w-11 text-center tabular-nums text-neutral-200">
+                                {subtitleLate > 0 ? "+" : ""}{subtitleLate.toLocaleString(undefined, { maximumFractionDigits: 2 })} s
+                              </span>
+                            )}
+                            <DropdownMenuItem
+                              aria-label={t(step < 0 ? "player.subtitleEarlier" : "player.subtitleLater")}
+                              onSelect={(event) => {
+                                event.preventDefault()
+                                changeSubtitleLate(subtitleLate + step * SUBTITLE_DELAY_STEP_S)
+                              }}
+                              className="justify-center px-2 py-1 text-xs focus:bg-neutral-800 focus:text-white"
+                            >
+                              {step < 0 ? "−" : "+"}
+                            </DropdownMenuItem>
+                          </Fragment>
+                        ))}
+                      </div>
+                    </>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+
+            {qualities.length > 1 && (
+              <DropdownMenu open={openMenu === "quality"} onOpenChange={(open) => changeMenu("quality", open)}>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost" size="icon" aria-label={t("player.quality")} className="rounded-md text-white hover:bg-white/10 hover:text-white data-[state=open]:bg-white/10">
+                    <Settings2 className="size-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent container={portalContainer} onCloseAutoFocus={releaseFocus} align="end" side="top" className={TRACK_MENU_CLASS}>
+                  <DropdownMenuLabel className="text-xs text-neutral-400">{t("player.quality")}</DropdownMenuLabel>
+                  <DropdownMenuSeparator className="bg-neutral-800" />
+                  <DropdownMenuRadioGroup value={qualityChoice || AUTO_VALUE} onValueChange={(value) => handleQualityChange(value === AUTO_VALUE ? "" : value)}>
+                    {[{ id: AUTO_VALUE, label: qualityChoice ? t("player.auto") : `${t("player.auto")} (${qualityLabel(remuxMode ? streamQuality : SOURCE)})` },
+                      ...[...qualities].reverse().map(({ id }) => ({ id, label: qualityLabel(id) }))].map(({ id, label }) => (
+                      <DropdownMenuRadioItem indicator="start" key={id} value={id} className="text-xs focus:bg-neutral-800 focus:text-white">
+                        {label}
+                      </DropdownMenuRadioItem>
+                    ))}
+                  </DropdownMenuRadioGroup>
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
@@ -3418,7 +3780,7 @@ export default function LocalVideoPlayer({
                   <Gauge className="size-4" />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent container={portalContainer} align="end" side="top" className="w-40 border-neutral-800 bg-neutral-950 text-neutral-200">
+              <DropdownMenuContent container={portalContainer} onCloseAutoFocus={releaseFocus} align="end" side="top" className="w-40 border-neutral-800 bg-neutral-950 text-neutral-200">
                 <DropdownMenuLabel className="text-xs text-neutral-400">{t("player.speed")}</DropdownMenuLabel>
                 <DropdownMenuSeparator className="bg-neutral-800" />
                 <DropdownMenuRadioGroup value={String(rate)} onValueChange={handleRateChange}>

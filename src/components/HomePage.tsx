@@ -716,6 +716,8 @@ export default function HomePage() {
         // The rest of the page's, behind it: they are there by the time anyone scrolls.
         const heroes = [tmdbHero, ...scoredHeroCandidates.map(({ item }) => item)]
         void preloadImages(collectHomeImageUrls(heroes, homeCategories))
+        // And the player's code: got on the way to a film, it held its first picture back.
+        void PlayerPage.preload().catch(() => {})
       })
     return () => controller.abort()
   }, [loading, error, imagesReady, tmdbHero, scoredHeroCandidates, homeCategories, tv, hero, continueWatchingItems])
@@ -816,6 +818,11 @@ export default function HomePage() {
   useEffect(() => {
     if (unavailable && hasWebCatalog()) void openWebCatalog().then((left) => setNoWebCatalog(!left))
   }, [unavailable])
+  // A title's page is where films are played from: the player's code comes with it.
+  useEffect(() => {
+    if (view === "detail") void PlayerPage.preload().catch(() => {})
+  }, [view])
+
   if (tmdb.unavailable) {
     if (hasWebCatalog() && !noWebCatalog) return <LoadingScreen />
     return <LibraryUnavailableScreen reason={tmdb.unavailable.reason} checking={tmdb.checking ?? false} onRetry={tmdb.retry ?? (() => window.location.reload())} />

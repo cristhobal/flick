@@ -11,6 +11,7 @@ import { backdropUrl, posterUrl, type Movie } from "@/lib/data"
 import { useI18n } from "@/i18n/I18nProvider"
 import { cn } from "@/lib/utils"
 import { useWatchState } from "@/lib/use-watch-state"
+import { aimedAt } from "@/lib/video-ahead"
 
 // A single "next episode" / "previous episode" row: a wide thumbnail with a
 // duration/status badge, the episode title, and a hover overlay icon.
@@ -41,6 +42,8 @@ function EpisodeFeatureRow({
     <button
       data-player-episode={episode.id}
       aria-current={current ? "true" : undefined}
+      onPointerEnter={() => current || aimedAt(episode.trailerUrl)}
+      onFocus={() => current || aimedAt(episode.trailerUrl)}
       onClick={onClick}
       className={cn(
         "group flex h-24 w-full cursor-pointer items-center gap-3 rounded-lg p-1.5 text-left transition-colors hover:bg-white/[0.05]",
@@ -290,7 +293,7 @@ export default function PlayerEpisodeList({
                         : null
                     }
                     icon="play"
-                    onClick={() => onPlayMovie?.(episode)}
+            onClick={() => onPlayMovie?.(episode)}
                   />
                 ))}
               </div>
