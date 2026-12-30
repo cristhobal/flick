@@ -1805,8 +1805,13 @@ const WINDOWS_FONT_FILES = {
   "impact": "impact.ttf",
   "courier new": "cour.ttf",
 }
+// The other weights of the one all dialogue is drawn in (src/lib/subtitle-style.mjs).
+const WINDOWS_FONT_STYLES = {
+  "trebuchet ms": { "bold": "trebucbd.ttf", "bold-italic": "trebucbi.ttf" },
+}
+const FONT_STYLES = { "bold": ":bold", "bold-italic": ":bold:italic" }
 
-function findWindowsFont(family) {
+function findWindowsFont(family, style = "") {
   if (process.platform !== "win32") return null
   const dirs = [
     join(process.env.WINDIR || "C:\\Windows", "Fonts"),
@@ -1814,7 +1819,7 @@ function findWindowsFont(family) {
   ].filter(Boolean)
   const lower = family.toLowerCase()
   const squashed = lower.replace(/[^a-z0-9]/g, "")
-  const candidates = [WINDOWS_FONT_FILES[lower], `${squashed}.ttf`, `${squashed}.otf`, `${squashed}.ttc`].filter(Boolean)
+  const candidates = style ? [WINDOWS_FONT_STYLES[lower]?.[style]].filter(Boolean) : [WINDOWS_FONT_FILES[lower], `${squashed}.ttf`, `${squashed}.otf`, `${squashed}.ttc`].filter(Boolean)
   for (const dir of dirs) {
     for (const file of candidates) {
       const full = join(dir, file)
@@ -1824,7 +1829,8 @@ function findWindowsFont(family) {
   return null
 }
 
-async function serveSubtitleFont(res, family) {
+async function serveSubtitleFont(res, family, askedStyle) {
+  const style = askedStyle && Object.hasOwn(FONT_STYLES, askedStyle) ? askedStyle : ""
   const name = (family || "").trim()
   if (!name) {
     res.statusCode = 400
@@ -1832,7 +1838,7 @@ async function serveSubtitleFont(res, family) {
     return
   }
   await mkdir(FONT_CACHE_DIR, { recursive: true }).catch(() => {})
-  const key = createHash("sha1").update(`fc::${name.toLowerCase()}`).digest("hex")
+  const key = createHash("sha1").update(`fc::${name.toLowerCase()}${FONT_STYLES[style] ?? ""}`).digest("hex")
   for (const ext of [".ttf", ".otf", ".ttc", ".woff2"]) {
     const cached = await readCached(join(FONT_CACHE_DIR, `${key}${ext}`))
     if (cached) {
@@ -1844,14 +1850,14 @@ async function serveSubtitleFont(res, family) {
     }
   }
   const hasFontconfig = await fcMatchAvailable()
-  const windowsFont = hasFontconfig ? null : findWindowsFont(name)
+  const windowsFont = hasFontconfig ? null : findWindowsFont(name, style)
   if (!hasFontconfig && !windowsFont) {
     res.statusCode = 404
     res.end("no fontconfig")
     return
   }
   try {
-    const out = windowsFont || (await runCapture("fc-match", ["-f", "%{file}", name])).toString("utf8").trim()
+    const out = windowsFont || (await runCapture("fc-match", ["-f", "%{file}", `${name}${FONT_STYLES[style] ?? ""}`])).toString("utf8").trim()
     if (!out || !existsSync(out)) {
       res.statusCode = 404
       res.end("no match")
@@ -2595,7 +2601,7 @@ export function localMediaDevPlugin() {
       server.middlewares.use(async (req, res, next) => {
         if (!req.url || !req.url.startsWith(SUBTITLE_FONT_API_PATH)) return next()
         const url = new URL(req.url, "http://localhost")
-        await serveSubtitleFont(res, url.searchParams.get("family") || "")
+        await serveSubtitleFont(res, url.searchParams.get("family") || "", url.searchParams.get("style"))
       })
 
       server.middlewares.use(async (req, res, next) => {

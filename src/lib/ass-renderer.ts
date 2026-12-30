@@ -143,11 +143,11 @@ function partialTrack(data: TrackData): string {
 // Windows fonts folder). null = the server has none by that name.
 const systemFontCache = new Map<string, Promise<Uint8Array | null>>()
 
-function fetchSystemFont(family: string): Promise<Uint8Array | null> {
-  const key = family.toLowerCase()
+function fetchSystemFont(family: string, style = ""): Promise<Uint8Array | null> {
+  const key = `${family.toLowerCase()}:${style}`
   let pending = systemFontCache.get(key)
   if (!pending) {
-    pending = fetch(`/api/subtitle-font?family=${encodeURIComponent(family)}`)
+    pending = fetch(`/api/subtitle-font?family=${encodeURIComponent(family)}${style && `&style=${style}`}`)
       .then(async (res) => (res.ok ? new Uint8Array(await res.arrayBuffer()) : null))
       .catch(() => null)
     systemFontCache.set(key, pending)
@@ -423,7 +423,11 @@ export function useAssSubtitle(
           urls.push(url)
         }
       }
-      const fonts = (await Promise.all(system.map(fetchSystemFont))).filter((font): font is Uint8Array => font !== null)
+      const fonts = (await Promise.all(system.flatMap((family) => [
+        fetchSystemFont(family),
+        // The real bold and its italics, or libass would thicken and slant the plain one.
+        ...(family === DIALOGUE.font ? [fetchSystemFont(family, "bold"), fetchSystemFont(family, "bold-italic")] : []),
+      ]))).filter((font): font is Uint8Array => font !== null)
       if (cancelled) return
       if (urls.length > 0) await instance.renderer.addFonts(urls).catch(() => {})
       if (fonts.length > 0) await instance.renderer.addFonts(fonts).catch(() => {})
@@ -436,7 +440,7 @@ export function useAssSubtitle(
         if (cancelled || instanceRef.current !== instance) return
         const split = splitAss(content)
         header = dressHeader(split.header, { width, height, size, lift: liftRef.current })
-        dress = lineDresser(readHeader(split.header))
+        dress = lineDresser(readHeader(split.header), { width, height, size })
         const lines = split.lines.map(dress)
         await prepareFonts(fontsOf(header, lines))
         if (cancelled || instanceRef.current !== instance) return

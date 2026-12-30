@@ -3,9 +3,10 @@
 // track before it is drawn (ass-renderer.ts), so the web, the phone and the TV — which
 // all draw with it — can't look different. No DOM in here: scripts/subtitle-style.test.mjs.
 //
-// The reference is the anime "The Ramparts of Ice": its subtitles carry no style, and what
-// VICIO showed for them is this: white Arial, 16 of 288 lines tall, a black outline of 1,
-// no shadow, 10 from the bottom. Kept as shares of the picture's height, so it is the same
+// White Trebuchet MS in bold, with a black outline that is solid against the letter and
+// fades into a soft shadow behind it. The size and place are those of the anime "The
+// Ramparts of Ice" (Arial, 16 of 288 lines tall, 10 from the bottom): 16.5 of Trebuchet
+// draws letters as tall as those 16 of Arial. Kept as shares of the picture's height, so it is the same
 // size on a phone and on a TV. A wider film (2.40:1) has a shorter picture: the height
 // counted is then the one a 16:9 picture as wide would have, or its letters would come out
 // a quarter smaller than an episode's on the same screen.
@@ -14,10 +15,12 @@
 // keep their author's position, fonts and effects.
 
 export const DIALOGUE = {
-  font: "Arial",
+  font: "Trebuchet MS",
   /** Shares of the (16:9) height. */
-  size: 16 / 288,
-  outline: 1 / 288,
+  size: 16.5 / 288,
+  outline: 1.7 / 288,
+  /** How softly the outline's edge fades: this is what makes the shadow. */
+  blur: 3 / 1080,
   bottom: 10 / 288,
   /** Share of the width. */
   side: 10 / 384,
@@ -82,7 +85,7 @@ export function readHeader(/** @type {string} */ header) {
   if (!width && !height) [width, height] = [384, 288]
   else if (!height) height = width === 1280 ? 1024 : (width * 3) / 4
   else if (!width) width = height === 1024 ? 1280 : (height * 4) / 3
-  return { width, height, styles, styleFormat, eventFormat, old, scaledBorder: !/^no$/i.test(info.scaledborderandshadow ?? "no") }
+  return { width, height, layout: NUMBER(info.layoutresy), styles, styleFormat, eventFormat, old, scaledBorder: !/^no$/i.test(info.scaledborderandshadow ?? "no") }
 }
 
 const round = (/** @type {number} */ value) => String(Math.round(value * 100) / 100)
@@ -95,6 +98,9 @@ function widescreen(/** @type {Look} */ look) {
 export const dialogueSize = (/** @type {Look} */ look) => DIALOGUE.size * widescreen(look) * (look.size || 1)
 /** How far from the bottom, likewise. */
 export const dialogueBottom = (/** @type {Look} */ look) => DIALOGUE.bottom * widescreen(look)
+
+/** The picture's height in dots, which is what a blur is counted in (as is a border that isn't scaled). */
+const dots = (/** @type {Look} */ look) => (look.height > 100 ? look.height : 1080)
 
 /** Our styles, as lines of this script: in its units, in the order of its fields. */
 function ourStyles(/** @type {ReturnType<typeof readHeader>} */ script, /** @type {Look} */ look) {
@@ -110,11 +116,12 @@ function ourStyles(/** @type {ReturnType<typeof readHeader>} */ script, /** @typ
       outlinecolour: "&H00000000",
       tertiarycolour: "&H00000000",
       backcolour: "&H00000000",
+      bold: "-1",
       scalex: "100",
       scaley: "100",
       borderstyle: "1",
       // A script that doesn't scale its borders counts them in the picture's own dots.
-      outline: round(outline * (script.scaledBorder ? script.height : look.height > 100 ? look.height : 1080)),
+      outline: round(outline * (script.scaledBorder ? script.height : dots(look))),
       alignment,
       marginl: String(Math.round(DIALOGUE.side * script.width)),
       marginr: String(Math.round(DIALOGUE.side * script.width)),
@@ -142,6 +149,9 @@ export function dressHeader(/** @type {string} */ header, /** @type {Look} */ lo
     const section = ["[V4+ Styles]", `Format: ${DEFAULT_STYLE_FORMAT}`, ...ours, ""]
     lines.splice(events < 0 ? lines.length : events, 0, ...section)
   } else lines.splice(at + 1, 0, ...ours)
+  // Blurs count in the file's own dots, also when a lower quality of it is being played.
+  const top = lines.findIndex((line) => /^\s*\[Script Info\]/i.test(line))
+  if (top >= 0 && !script.layout && look.height > 100) lines.splice(top + 1, 0, `LayoutResX: ${look.width}`, `LayoutResY: ${look.height}`)
   return lines.join("\n")
 }
 
@@ -159,7 +169,7 @@ function speechStyle(/** @type {string} */ name, /** @type {Map<string, Fields>}
 /** Tags that place, cut, draw, move or sing: the line belongs to a spot of the picture. */
 const PLACED = /\\(?:pos|move|org|i?clip|p[1-9]|t\s*\(|k[fot]?\d|K\d|fr[xyz]?-?[\d.]|fa[xy]-?[\d.])/
 /** What an author does to a line's looks; ours come from the style. */
-const LOOKS = /\\(?:fn[^\\}]*|fs(?:c[xy]?|p)?[+-]?[\d.]*|[xy]?bord[\d.]*|[xy]?shad-?[\d.]*|be[\d.]*|blur[\d.]*|[1-4]?c(?:&H?[0-9a-f]*&?)?|(?:alpha|[1-4]a)(?:&H?[0-9a-f]*&?)?|r[^\\}]*|fe\d*|q\d|an\d+|a\d+)/gi
+const LOOKS = /\\(?:fn[^\\}]*|fs(?:c[xy]?|p)?[+-]?[\d.]*|[xy]?bord[\d.]*|[xy]?shad-?[\d.]*|be[\d.]*|blur[\d.]*|b\d*(?![a-z])|[1-4]?c(?:&H?[0-9a-f]*&?)?|(?:alpha|[1-4]a)(?:&H?[0-9a-f]*&?)?|r[^\\}]*|fe\d*|q\d|an\d+|a\d+)/gi
 
 const ALIGNMENT = /\\an?(\d+)/g
 
@@ -169,8 +179,10 @@ const fromOld = (/** @type {number} */ value) => (value >= 9 ? value - 5 : value
 /**
  * Puts what is said in our style, and leaves the rest alone.
  * @param {ReturnType<typeof readHeader>} script
+ * @param {Look} look
  */
-export function lineDresser(script) {
+export function lineDresser(script, look) {
+  const blur = `\\blur${round(DIALOGUE.blur * widescreen(look) * (look.size || 1) * (script.layout || dots(look)))}`
   const at = Object.fromEntries(script.eventFormat.map((name, i) => [name, i]))
   const fields = script.eventFormat.length
   /** @type {Map<string, boolean>} */
@@ -190,11 +202,11 @@ export function lineDresser(script) {
     // Back to the style's own (\r) is back to ours, which isn't slanted.
     const clean = text.replace(/\{([^}]*)\}/g, (_, /** @type {string} */ tags) => {
       if (!tags.includes("\\")) return ""
-      const kept = tags.replace(/\\r[^\\}]*/g, italic ? "\\i1" : "\\i0\\b0").replace(LOOKS, "")
+      const kept = tags.replace(/\\r[^\\}]*/g, italic ? "\\i1" : "\\i0").replace(LOOKS, "")
       return kept.trim() ? `{${kept}}` : ""
     })
     // \q0: a line longer than the picture breaks into even ones instead of running off it.
-    return `Dialogue:${[...parts.slice(0, fields - 1), `{\\q0${italic ? "\\i1" : ""}}${clean}`].join(",")}`
+    return `Dialogue:${[...parts.slice(0, fields - 1), `{\\q0${blur}${italic ? "\\i1" : ""}}${clean}`].join(",")}`
   }
 
   /** Speech: whether it goes on top. Null: it isn't speech. */
