@@ -3,8 +3,8 @@
 // track before it is drawn (ass-renderer.ts), so the web, the phone and the TV — which
 // all draw with it — can't look different. No DOM in here: scripts/subtitle-style.test.mjs.
 //
-// White Trebuchet MS in bold, with a black outline that is solid against the letter and
-// fades into a soft shadow behind it. The size and place are those of the anime "The
+// White Trebuchet MS in bold, with a thin black outline, and under it, faint, a soft shadow:
+// each line is drawn twice, first only its shadow. In one line, or two (subtitle-fit.mjs). The size and place are those of the anime "The
 // Ramparts of Ice" (Arial, 16 of 288 lines tall, 10 from the bottom): 16.5 of Trebuchet
 // draws letters as tall as those 16 of Arial. Kept as shares of the picture's height, so it is the same
 // size on a phone and on a TV. A wider film (2.40:1) has a shorter picture: the height
@@ -14,13 +14,16 @@
 // Only what people say is restyled. Signs, songs and translations placed on the picture
 // keep their author's position, fonts and effects.
 
+import { fitTwoLines } from "./subtitle-fit.mjs"
+
 export const DIALOGUE = {
   font: "Trebuchet MS",
   /** Shares of the (16:9) height. */
   size: 16.5 / 288,
-  outline: 1.7 / 288,
-  /** How softly the outline's edge fades: this is what makes the shadow. */
-  blur: 3 / 1080,
+  outline: 0.7 / 288,
+  /** How far the shadow spreads, and how much shows through it (ASS counts to 255, in hex). */
+  blur: 7 / 1080,
+  shadowAlpha: "20",
   bottom: 10 / 288,
   /** Share of the width. */
   side: 10 / 384,
@@ -96,6 +99,17 @@ function widescreen(/** @type {Look} */ look) {
 }
 /** The letter's height, as a share of the picture's. */
 export const dialogueSize = (/** @type {Look} */ look) => DIALOGUE.size * widescreen(look) * (look.size || 1)
+/**
+ * How much bigger letters are drawn where the picture is so small (a phone held upright)
+ * that they'd be hard to read. In steps, so dragging a window doesn't redraw at every pixel.
+ * @param {Look} look
+ * @param {number} height  the picture's on the screen, in CSS pixels
+ */
+export function smallScreenBoost(look, height) {
+  const letters = dialogueSize(look) * height
+  return letters > 0 ? Math.min(1.4, Math.max(1, Math.ceil((LEAST_PX / letters) * 10) / 10)) : 1
+}
+const LEAST_PX = 14
 /** How far from the bottom, likewise. */
 export const dialogueBottom = (/** @type {Look} */ look) => DIALOGUE.bottom * widescreen(look)
 
@@ -173,16 +187,22 @@ const LOOKS = /\\(?:fn[^\\}]*|fs(?:c[xy]?|p)?[+-]?[\d.]*|[xy]?bord[\d.]*|[xy]?sh
 
 const ALIGNMENT = /\\an?(\d+)/g
 
+const OVER_SIGNS = 1000
+
 /** Rows and columns of an alignment as ASS numbers them: 1–9 like a phone's keys. */
 const fromOld = (/** @type {number} */ value) => (value >= 9 ? value - 5 : value >= 5 ? value + 2 : value)
 
 /**
- * Puts what is said in our style, and leaves the rest alone.
+ * Puts what is said in our style, in two lines at most, and leaves the rest alone. What
+ * is said comes back as two events: its shadow and, over it, the letters.
  * @param {ReturnType<typeof readHeader>} script
  * @param {Look} look
  */
 export function lineDresser(script, look) {
-  const blur = `\\blur${round(DIALOGUE.blur * widescreen(look) * (look.size || 1) * (script.layout || dots(look)))}`
+  const blur = round(DIALOGUE.blur * widescreen(look) * (look.size || 1) * (script.layout || dots(look)))
+  const shadow = `\\blur${blur}\\1c&H000000&\\1a&H${DIALOGUE.shadowAlpha}&\\3a&H${DIALOGUE.shadowAlpha}&`
+  const size = dialogueSize(look)
+  const ofWidth = look.width > 0 && look.height > 0 ? (size * look.height) / look.width : (size * 9) / 16
   const at = Object.fromEntries(script.eventFormat.map((name, i) => [name, i]))
   const fields = script.eventFormat.length
   /** @type {Map<string, boolean>} */
@@ -205,8 +225,18 @@ export function lineDresser(script, look) {
       const kept = tags.replace(/\\r[^\\}]*/g, italic ? "\\i1" : "\\i0").replace(LOOKS, "")
       return kept.trim() ? `{${kept}}` : ""
     })
-    // \q0: a line longer than the picture breaks into even ones instead of running off it.
-    return `Dialogue:${[...parts.slice(0, fields - 1), `{\\q0${blur}${italic ? "\\i1" : ""}}${clean}`].join(",")}`
+    const fitted = fitTwoLines(clean, ofWidth)
+    // \q2: it breaks where we say, and nowhere else.
+    const looks = `\\q2${fitted.scale < 1 ? `\\fs${round(size * script.height * fitted.scale)}` : ""}${italic ? "\\i1" : ""}`
+    const draw = (/** @type {string} */ tags) => `Dialogue:${[...parts.slice(0, fields - 1), `{${looks}${tags}}${fitted.text}`].join(",")}`
+    // SSA (v4) has no layers, and two lines in the same one would make room for each other.
+    if (at.layer === undefined) return draw("")
+    // Over the signs, and each layer's shadows apart from any other's letters.
+    const layer = OVER_SIGNS + 2 * NUMBER(parts[at.layer])
+    parts[at.layer] = ` ${layer}`
+    const under = draw(shadow)
+    parts[at.layer] = ` ${layer + 1}`
+    return `${under}\n${draw("")}`
   }
 
   /** Speech: whether it goes on top. Null: it isn't speech. */

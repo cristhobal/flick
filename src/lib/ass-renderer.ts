@@ -47,7 +47,7 @@ import {
   sampleToAss,
   subscribeNativeSubtitles,
 } from "@/lib/native-subtitles"
-import { DIALOGUE, dialogueBottom, dialogueSize, dressHeader, fontsOf, lineDresser, readHeader, splitAss, STYLE_BOTTOM, type Look } from "@/lib/subtitle-style.mjs"
+import { DIALOGUE, dialogueBottom, dialogueSize, dressHeader, fontsOf, lineDresser, readHeader, smallScreenBoost, splitAss, STYLE_BOTTOM, type Look } from "@/lib/subtitle-style.mjs"
 // The worker script is dist/worker/worker.js — the RPC wrapper that actually exposes
 // the ASSRenderer class (via abslink/comlink) for the main thread to talk to. It's easy
 // to mistake dist/wasm/jassub-worker.js for the worker entry point since it also looks
@@ -251,6 +251,22 @@ async function readLines(res: Response, take: (text: string) => void): Promise<v
   }
 }
 
+/** Letters grow a little where the picture is small: the phone upright, a corner of the window. */
+function useSmallScreenBoost(containerRef: React.RefObject<HTMLElement | null>, width: number, height: number): number {
+  const [boost, setBoost] = useState(1)
+  useEffect(() => {
+    const container = containerRef.current
+    if (!container || !width || !height) return
+    const observer = new ResizeObserver(() => {
+      const { clientWidth, clientHeight } = container
+      setBoost(smallScreenBoost({ width, height }, Math.min(clientHeight, (clientWidth * height) / width)))
+    })
+    observer.observe(container)
+    return () => observer.disconnect()
+  }, [containerRef, width, height])
+  return boost
+}
+
 export function useAssSubtitle(
   videoRef: React.RefObject<HTMLVideoElement | null>,
   containerRef: React.RefObject<HTMLElement | null>,
@@ -258,7 +274,8 @@ export function useAssSubtitle(
   fontUrls: string[],
   look: SubtitleLook = { width: 16, height: 9 }
 ) {
-  const { width, height, size = 1 } = look
+  const { width, height } = look
+  const size = (look.size ?? 1) * useSmallScreenBoost(containerRef, width, height)
   const instanceRef = useRef<JASSUB | null>(null)
   const tracksRef = useRef(new Map<string, TrackData>())
   const subUrlRef = useRef(subUrl)
