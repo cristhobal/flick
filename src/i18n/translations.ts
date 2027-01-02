@@ -20,7 +20,7 @@ export const INTL_LOCALES: Record<Lang, string> = {
 type Dictionary = Record<string, string>
 
 const en: Dictionary = {
-  "player.restart": "Start from beginning", "player.seek": "Playback position",
+  "player.restart": "Start from beginning", "player.left": "{time} left", "player.endsAt": "Ends at {time}", "player.seek": "Playback position",
   "player.currentEpisode": "Current episode",
   "site.title": "VICIO WEB â€” Your personal streaming platform", "site.description": "Explore movies, series and anime from TMDB.",
   "nav.home": "Home", "nav.movies": "Movies", "nav.series": "Series", "nav.anime": "Anime",
@@ -133,7 +133,7 @@ const en: Dictionary = {
 }
 
 const es: Dictionary = {
-  "player.restart": "Desde el inicio", "player.seek": "Posición de reproducción",
+  "player.restart": "Desde el inicio", "player.left": "Quedan {time}", "player.endsAt": "Termina a las {time}", "player.seek": "Posición de reproducción",
   "player.currentEpisode": "Capítulo actual",
   "site.title": "VICIO WEB — Tu plataforma personal de streaming", "site.description": "Explora películas, series y anime desde TMDB.",
   "nav.home": "Inicio", "nav.movies": "Películas", "nav.series": "Series", "nav.anime": "Anime",
@@ -246,7 +246,7 @@ const es: Dictionary = {
 }
 
 const fr: Dictionary = {
-  "player.restart": "Reprendre depuis le début", "player.seek": "Position de lecture",
+  "player.restart": "Reprendre depuis le début", "player.left": "Encore {time}", "player.endsAt": "Se termine à {time}", "player.seek": "Position de lecture",
   "player.currentEpisode": "Épisode actuel",
   "site.title": "VICIO WEB â€” Votre plateforme de streaming personnelle", "site.description": "Explorez films, series et anime depuis TMDB.",
   "nav.home": "Accueil", "nav.movies": "Films", "nav.series": "SÃ©ries", "nav.anime": "Anime",
@@ -301,7 +301,7 @@ const fr: Dictionary = {
 }
 
 const hi: Dictionary = {
-  "player.restart": "शुरू से चलाएँ", "player.seek": "प्लेबैक स्थिति",
+  "player.restart": "शुरू से चलाएँ", "player.left": "{time} बाकी", "player.endsAt": "{time} पर समाप्त", "player.seek": "प्लेबैक स्थिति",
   "player.currentEpisode": "वर्तमान एपिसोड",
   "site.title": "VICIO WEB â€” à¤†à¤ªà¤•à¤¾ à¤¨à¤¿à¤œà¥€ à¤¸à¥à¤Ÿà¥à¤°à¥€à¤®à¤¿à¤‚à¤— à¤ªà¥à¤²à¥‡à¤Ÿà¤«à¤¼à¥‰à¤°à¥à¤®", "site.description": "TMDB à¤¯à¤¾ à¤…à¤ªà¤¨à¥€ à¤¸à¥à¤¥à¤¾à¤¨à¥€à¤¯ à¤®à¥€à¤¡à¤¿à¤¯à¤¾ à¤²à¤¾à¤‡à¤¬à¥à¤°à¥‡à¤°à¥€ à¤¸à¥‡ à¤«à¤¼à¤¿à¤²à¥à¤®à¥‡à¤‚, à¤¸à¥€à¤°à¥€à¤œà¤¼ à¤”à¤° à¤à¤¨à¤¿à¤®à¥‡ à¤–à¥‹à¤œà¥‡à¤‚à¥¤",
   "nav.home": "à¤¹à¥‹à¤®", "nav.movies": "à¤«à¤¼à¤¿à¤²à¥à¤®à¥‡à¤‚", "nav.series": "à¤¸à¥€à¤°à¥€à¤œà¤¼", "nav.anime": "à¤à¤¨à¤¿à¤®à¥‡",
@@ -354,7 +354,7 @@ const hi: Dictionary = {
 }
 
 const zh: Dictionary = {
-  "player.restart": "从头播放", "player.seek": "播放位置",
+  "player.restart": "从头播放", "player.left": "剩余 {time}", "player.endsAt": "{time} 结束", "player.seek": "播放位置",
   "player.currentEpisode": "当前剧集",
   "site.title": "VICIO WEB â€” ä½ çš„ä¸ªäººæµåª’ä½“å¹³å°", "site.description": "æµè§ˆæ¥è‡ª TMDB æˆ–æœ¬åœ°åª’ä½“åº“çš„ç”µå½±ã€å‰§é›†å’ŒåŠ¨ç”»ã€‚",
   "nav.home": "é¦–é¡µ", "nav.movies": "ç”µå½±", "nav.series": "å‰§é›†", "nav.anime": "åŠ¨ç”»",

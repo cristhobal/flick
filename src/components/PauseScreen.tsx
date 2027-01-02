@@ -9,8 +9,8 @@ import { Star } from "lucide-react"
 
 import { useI18n } from "@/i18n/I18nProvider"
 import { backdropUrl, stillUrl, tmdbMediaType, type Movie } from "@/lib/data"
+import { useCredits } from "@/lib/title-facts"
 import { pauseCast, pauseFace, pauseLayout } from "@/lib/pause-info"
-import { fetchCreativeCredits, recallCreativeCredits, type TMDbCreativeCredits } from "@/lib/tmdb"
 
 /** As long as .pause-screen takes to leave (global.css). */
 const LEAVE_MS = 240
@@ -52,20 +52,6 @@ function fit(screen: HTMLElement) {
   largest(ONE_LINE, (size) => { setTitle(size); return fits() && oneLine() })
   if (!oneLine() || !fits()) largest(SEVERAL_LINES, (size) => { setTitle(size); return fits() })
   if (!fits()) largest([0.6, 1], (scale) => { setText(scale); return fits() })
-}
-
-function useCredits(media: Movie, open: boolean): TMDbCreativeCredits | null {
-  const { lang } = useI18n()
-  const type = tmdbMediaType(media)
-  const [asked, setAsked] = useState<TMDbCreativeCredits | null>(null)
-  const known = media.tmdbId > 0 ? recallCreativeCredits(media.tmdbId, type, lang) : null
-  useEffect(() => {
-    if (!open || known || !(media.tmdbId > 0)) return
-    let gone = false
-    void fetchCreativeCredits(media.tmdbId, type, lang).then((credits) => !gone && setAsked(credits))
-    return () => { gone = true }
-  }, [open, known, media.tmdbId, type, lang])
-  return known ?? asked
 }
 
 /** TMDB marks who only lends their voice, in English: "Akaza (voice)". */
