@@ -941,8 +941,11 @@ export default function HomePage() {
             movie={selectedMovie}
             episodes={episodeList}
             seriesId={selectedSeries?.id}
+            related={relatedMovies}
             onBack={() => goHome()}
             onPlayMovie={handlePlay}
+            onMovieClick={handleMovieClick}
+            onActorClick={handleActorClick}
           />
         </Suspense>
       </PageTransition>

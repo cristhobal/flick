@@ -1,20 +1,35 @@
-import { useMemo } from "react"
+import { useMemo, useSyncExternalStore } from "react"
 import { Button } from "@/components/ui/button"
 import LocalVideoPlayer from "@/components/LocalVideoPlayer"
+import { PlayerFacts, PlayerRows } from "@/components/PlayerDetails"
 import PlayerEpisodeList from "@/components/PlayerEpisodeList"
 import type { Movie } from "@/lib/data"
 import { backdropUrl, posterUrl } from "@/lib/data"
+import { isTV } from "@/lib/tv"
 import { useI18n } from "@/i18n/I18nProvider"
 import { ChevronLeft, Play } from "lucide-react"
+
+// A phone upright: on its side the player takes the whole screen.
+const PHONE_QUERY = "(max-width: 639.98px) and (pointer: coarse)"
+function subscribePhone(onChange: () => void) {
+  const query = window.matchMedia(PHONE_QUERY)
+  query.addEventListener("change", onChange)
+  return () => query.removeEventListener("change", onChange)
+}
+const onPhone = () => !isTV() && window.matchMedia(PHONE_QUERY).matches
 
 export default function PlayerPage({
   movie,
   episodes,
   seriesId,
+  related,
   onBack,
   onPlayMovie,
+  onMovieClick,
+  onActorClick,
 }: PlayerPageProps) {
   const { t } = useI18n()
+  const phone = useSyncExternalStore(subscribePhone, onPhone, () => false)
   const title = movie.seriesTitle || movie.title
   const image = backdropUrl(movie.backdropPath) || posterUrl(movie.posterPath)
   const trailerUrl = movie.trailerUrl || ""
@@ -69,8 +84,9 @@ export default function PlayerPage({
           data-fullscreen-host: what the player puts in fullscreen. Not the player's
           own element — that one is replaced on every episode (key={trailerUrl}), and
           removing the fullscreen element drops the browser out of fullscreen. This
-          one stays mounted, so moving to the next episode stays in fullscreen. */}
-      <div data-fullscreen-host className="relative z-10 h-[clamp(220px,56.25vw,80svh)] w-full bg-black has-[[data-pseudo-fullscreen]]:z-[200] has-[[data-cast-collapsed]]:h-14 has-[[data-cast-collapsed]]:bg-transparent">
+          one stays mounted, so moving to the next episode stays in fullscreen.
+          On a phone it stays at the top while what is under it is read. */}
+      <div data-fullscreen-host className="relative top-0 z-10 pointer-coarse:max-sm:z-20 pointer-coarse:max-sm:not-has-[[data-cast-collapsed]]:sticky h-[clamp(220px,56.25vw,80svh)] w-full bg-black has-[[data-pseudo-fullscreen]]:z-[200] has-[[data-cast-collapsed]]:h-14 has-[[data-cast-collapsed]]:bg-transparent">
         <div className="absolute inset-0">
           {trailerUrl && isLocalVideo ? (
             <LocalVideoPlayer
@@ -139,7 +155,7 @@ export default function PlayerPage({
                   ? `E ${movie.episodeNumber} - ${movie.episodeTitle || movie.title}`
                   : title}
               </h1>
-              {(movie.episodeSynopsis || movie.description) && (
+              {phone ? <PlayerFacts movie={movie} title={title} /> : (movie.episodeSynopsis || movie.description) && (
                 <p className="mt-3 text-sm leading-6 text-white/70 sm:mt-4 md:text-base">
                   {movie.episodeSynopsis || movie.description}
                 </p>
@@ -154,6 +170,12 @@ export default function PlayerPage({
           )}
         </div>
       </div>
+
+      {phone && (
+        <div className="relative z-10">
+          <PlayerRows movie={movie} related={related} onPlay={onPlayMovie} onMovieClick={onMovieClick} onActorClick={onActorClick} />
+        </div>
+      )}
     </div>
   )
 }
@@ -162,6 +184,9 @@ interface PlayerPageProps {
   movie: Movie
   episodes: Movie[]
   seriesId?: string
+  related: Movie[]
   onBack: () => void
-  onPlayMovie?: (movie: Movie) => void
+  onPlayMovie: (movie: Movie) => void
+  onMovieClick: (movie: Movie) => void
+  onActorClick?: (id: number, name: string) => void
 }
